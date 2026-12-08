@@ -86,7 +86,7 @@ func ChannelType2APIType(channelType int) (int, bool) {
 	case constant.ChannelTypeRadeonCloud:
 		apiType = constant.APITypeRadeonCloud
 	case constant.ChannelTypeSenseNova:
-		apiType = constant.APITypeOpenAI
+		apiType = constant.APITypeSenseNova
 	case constant.ChannelTypeCommandCode:
 		apiType = constant.APITypeCommandCode
 	case constant.ChannelTypeCline:
@@ -113,7 +113,8 @@ func SupportsResponsesCompact(channelType, apiType int) bool {
 		constant.APITypeAdvancedCustom,
 		constant.APITypeProviderPlugin,
 		constant.APITypeSub2API,
-		constant.APITypeNewAPI:
+		constant.APITypeNewAPI,
+		constant.APITypeSenseNova:
 		return true
 	default:
 		return false

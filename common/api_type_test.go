@@ -18,3 +18,9 @@ func TestCodeBuddyChannelType2APIType(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, constant.APITypeCodeBuddy, apiType)
 }
+
+func TestSenseNovaChannelType2APIType(t *testing.T) {
+	apiType, ok := ChannelType2APIType(constant.ChannelTypeSenseNova)
+	require.True(t, ok)
+	require.Equal(t, constant.APITypeSenseNova, apiType)
+}
