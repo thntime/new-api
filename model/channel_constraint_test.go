@@ -220,6 +220,36 @@ func TestChannelSatisfiesFilters(t *testing.T) {
 	assert.Equal(t, dto.FilterRequestPath, kind)
 }
 
+// 插件用 meta.channelTypes 声明自己服务的渠道类型：非 61 的渠道（Gemini Veo 96、
+// CodeBuddy 93）凭类型声明即可通过身份与端点过滤，没声明的类型仍被拒绝。
+func TestChannelMatchesFilterAdmitsDeclaredChannelTypes(t *testing.T) {
+	veo := &Channel{Id: 4, Type: constant.ChannelTypeGeminiVeo}
+	codebuddy := &Channel{Id: 5, Type: constant.ChannelTypeCodeBuddy}
+	identity := identityFilters("gemini_video", []int{constant.ChannelTypeGeminiVeo, constant.ChannelTypeCodeBuddy})
+
+	ok, kind := ChannelSatisfiesFilters(veo, "gemini-4-hydrogen", identity)
+	require.True(t, ok)
+	assert.Equal(t, dto.ChannelFilterKind(""), kind)
+	ok, _ = ChannelSatisfiesFilters(codebuddy, "gemini-4-hydrogen", identity)
+	assert.True(t, ok)
+	ok, kind = ChannelSatisfiesFilters(&Channel{Id: 6, Type: constant.ChannelTypeOpenAI}, "gemini-4-hydrogen", identity)
+	assert.False(t, ok)
+	assert.Equal(t, dto.FilterTaskPluginIdentity, kind)
+
+	// 端点过滤让声明了该类型的插件渠道与普通渠道一起竞争同一个端点。
+	endpoint := []dto.ChannelFilter{{Kind: dto.FilterTaskPluginEndpoint, RequestPath: "/v1/videos", TaskPluginChannelTypes: []int{constant.ChannelTypeGeminiVeo}}}
+	ok, _ = ChannelSatisfiesFilters(veo, "gemini-4-hydrogen", endpoint)
+	assert.True(t, ok)
+	ok, _ = ChannelSatisfiesFilters(&Channel{Id: 7, Type: constant.ChannelTypeOpenAI}, "gemini-4-hydrogen", endpoint)
+	assert.True(t, ok, "普通渠道照旧竞争该端点")
+	// 只在「这条请求走普通中转」时才把声明了该端点的插件渠道排除在外。
+	relayOnly := []dto.ChannelFilter{{Kind: dto.FilterTaskPluginEndpoint, RequestPath: "/v1/videos", TaskPluginChannelTypes: []int{constant.ChannelTypeGeminiVeo}, TaskPluginRelayOnly: true}}
+	ok, _ = ChannelSatisfiesFilters(veo, "gemini-4-hydrogen", relayOnly)
+	assert.False(t, ok)
+	ok, _ = ChannelSatisfiesFilters(&Channel{Id: 8, Type: constant.ChannelTypeOpenAI}, "gemini-4-hydrogen", relayOnly)
+	assert.True(t, ok)
+}
+
 func TestChannelHasSortField(t *testing.T) {
 	require := require.New(t)
 	ch := &Channel{}

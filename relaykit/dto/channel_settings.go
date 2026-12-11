@@ -193,7 +193,7 @@ type ChannelOtherSettings struct {
 	// ModelProxyRules overrides the channel-level proxy per model.
 	// Exact model names take priority over regex rules; within the same kind,
 	// the first rule in array order wins.
-	ModelProxyRules     []ModelProxyRule `json:"model_proxy_rules,omitempty"`
+	ModelProxyRules []ModelProxyRule `json:"model_proxy_rules,omitempty"`
 	// CommandCodeCookie 为 AES-GCM 加密后的 CommandCode 登录会话整段 Cookie
 	// （与其它敏感凭证同模式，只存密文）。
 	CommandCodeCookie string `json:"commandcode_cookie,omitempty"`
@@ -217,11 +217,11 @@ type ChannelOtherSettings struct {
 	// rejection. Empty follows the default allow policy. Accepted values:
 	// "", "allow", "safe", "strict".
 	ToolLossPolicy string `json:"tool_loss_policy,omitempty"`
-	// CodeBuddyRegion marks whether the CodeBuddy channel connects through the
-	// domestic ("cn"), international ("intl") or CodeArts ("codearts") access
-	// route. Empty leaves the route unset. The value is only a route marker: it
-	// never rewrites the API base URL or the request, unlike EndpointProfile
-	// which selects a plan endpoint.
+	// CodeBuddyRegion 标记 CodeBuddy 渠道的接入方式：国内 "cn"、国际 "intl"、
+	// CodeArts "codearts"、小浣熊 "raccoon" 与承载媒体能力的 "media"。空值表示
+	// 未选择接入方式。该值只是接入方式标记：media 承载媒体能力、raccoon 为小浣熊
+	// 接入方式，两者都不改写 API base_url，也不改变发往上游的请求；按套餐选择端点
+	// 的 EndpointProfile 才会改写端点。
 	CodeBuddyRegion string `json:"codebuddy_region,omitempty"`
 	// PluginConfig is the config a type-61 channel gives its plugin, checked
 	// against the plugin's meta.channelConfig when the channel is saved.
@@ -275,14 +275,14 @@ func (s *ChannelOtherSettings) ValidateToolLossPolicy() error {
 	}
 }
 
-// ValidateCodeBuddyRegion validates the CodeBuddy access route marker. Empty
-// (or blank) leaves the route unset.
+// ValidateCodeBuddyRegion 校验 CodeBuddy 接入方式标记。空值（含纯空白）表示未
+// 选择接入方式。
 func (s *ChannelOtherSettings) ValidateCodeBuddyRegion() error {
 	if s == nil {
 		return nil
 	}
 	switch strings.TrimSpace(s.CodeBuddyRegion) {
-	case "", "cn", "intl", "codearts":
+	case "", "cn", "intl", "codearts", "raccoon", "media":
 		return nil
 	default:
 		return fmt.Errorf("invalid codebuddy_region: %s", s.CodeBuddyRegion)

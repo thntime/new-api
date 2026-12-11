@@ -29,6 +29,9 @@ var (
 		"prefix:imagen-",
 		"flux-",
 		"flux.1-",
+		// CodeBuddy 媒体接入方式（media/raccoon）的图片模型。
+		"prefix:hunyuan-image",
+		"prefix:raccoon-image",
 	}
 )
 

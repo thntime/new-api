@@ -99,6 +99,38 @@ func TestJSONModelRoutingUsesReadersForDiskBodies(t *testing.T) {
 	}
 }
 
+// 渠道类型本身承载任务插件：settings 绑定了插件的渠道（CodeBuddy 93、Gemini Veo 96）
+// 把该插件写进请求上下文，与专用插件渠道（61）一致；没绑定的渠道不写，New API 渠道
+// （60）仍只采用本次请求真正执行的插件。
+func TestSetupContextWritesTaskPluginKeyFromChannelSettings(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		channelType int
+		setting     dto.ChannelSettings
+		want        string
+	}{
+		{"codebuddy bound to the media plugin", constant.ChannelTypeCodeBuddy, dto.ChannelSettings{TaskPluginKey: "workbuddy_video"}, "workbuddy_video"},
+		{"gemini veo bound to its plugin", constant.ChannelTypeGeminiVeo, dto.ChannelSettings{TaskPluginKey: "gemini_video"}, "gemini_video"},
+		{"type 61 keeps its binding", constant.ChannelTypeTaskPlugin, dto.ChannelSettings{TaskPluginKey: "dedicated"}, "dedicated"},
+		{"codebuddy without a binding", constant.ChannelTypeCodeBuddy, dto.ChannelSettings{}, ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			channel := &model.Channel{Id: 11, Type: testCase.channelType}
+			channel.SetSetting(testCase.setting)
+			c, _ := gin.CreateTestContext(nil)
+			require.Nil(t, SetupContextForSelectedChannel(c, channel, "media-model"))
+			assert.Equal(t, testCase.want, c.GetString("task_plugin_key"))
+		})
+	}
+
+	gateway := &model.Channel{Id: 12, Type: constant.ChannelTypeNewAPI}
+	gateway.SetSetting(dto.ChannelSettings{TaskPluginKey: "single", TaskExtendPluginKeys: []string{"ext"}})
+	c, _ := gin.CreateTestContext(nil)
+	c.Set("expected_task_plugin_key", "ext")
+	require.Nil(t, SetupContextForSelectedChannel(c, gateway, "media-model"))
+	assert.Equal(t, "ext", c.GetString("task_plugin_key"), "the executing plugin wins over the single binding")
+}
+
 func TestChannelMatchesExpectedTaskPluginUsesGenericChannelSetting(t *testing.T) {
 	channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin}
 	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: "generic-alpha"})

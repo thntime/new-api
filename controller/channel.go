@@ -587,6 +587,23 @@ func normalizePluginConfig(channel *model.Channel, plugin *jsplugin.LoadedPlugin
 	return nil
 }
 
+// channelCarriesTaskPlugin reports whether the channel runs a task plugin of its
+// own: the dedicated plugin channel (type 61), or a built-in channel type whose
+// settings bind one (CodeBuddy 93, Gemini Veo 96, …). A New API channel binds a
+// list of upstream plugins instead and keeps its own save rules. A request that
+// leaves the type out (0) does not name a type, so it is not judged here.
+func channelCarriesTaskPlugin(channel *model.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	if channel.Type == constant.ChannelTypeTaskPlugin {
+		return true
+	}
+	return channel.Type != 0 &&
+		channel.Type != constant.ChannelTypeNewAPI &&
+		strings.TrimSpace(channel.GetSetting().TaskPluginKey) != ""
+}
+
 // validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
@@ -597,7 +614,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
 	}
-	if channel.Type == constant.ChannelTypeTaskPlugin {
+	if channelCarriesTaskPlugin(channel) {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
 		if pluginKey == "" {
 			return fmt.Errorf("task plugin key is required")
@@ -612,7 +629,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		if !plugin.Meta.HasTaskPart() && !plugin.Meta.HasProviderPart() {
 			return common.NewMessage("Plugin {{plugin}} only processes requests and cannot be a channel type", map[string]any{"plugin": pluginKey})
 		}
-		if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
+		// 只有专用插件渠道（61）把插件默认 base URL 落到渠道上：自带插件的渠道类型
+		// （CodeBuddy 93、Gemini Veo 96 等）的 base URL 是它自己的上游地址。
+		if channel.Type == constant.ChannelTypeTaskPlugin && (channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "") {
 			// The plugin default is persisted onto the channel instead of being
 			// resolved per request, so the destination host stays an auditable
 			// channel property that only an administrator edit can change.
@@ -1495,9 +1514,10 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	// validateChannel checks the plugin config of a request that names type
-	// 61; settings sent without the type are checked against the kept plugin.
-	if channel.Type == 0 && keptType == constant.ChannelTypeTaskPlugin && channel.OtherSettings != "" {
+	// validateChannel 校验请求里命名了类型的插件配置；没带类型但带了 settings 的
+	// 请求按保留下来的插件校验，自带插件的渠道类型（93、96 等）同样适用。
+	if channel.Type == 0 && channel.OtherSettings != "" &&
+		keptType != constant.ChannelTypeNewAPI && strings.TrimSpace(keptPluginKey) != "" {
 		if plugin, ok := jsplugin.DefaultRegistry.Get(strings.TrimSpace(keptPluginKey)); ok {
 			if err := normalizePluginConfig(&channel.Channel, plugin); err != nil {
 				common.ApiError(c, err)

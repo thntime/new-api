@@ -69,6 +69,7 @@ export function getChannelTypeIcon(type: number): string {
 
     // Google family
     24: 'Gemini', // Gemini
+    96: 'Gemini', // Gemini Veo
     11: 'Google', // PaLM
     41: 'Gemini', // Vertex AI
 

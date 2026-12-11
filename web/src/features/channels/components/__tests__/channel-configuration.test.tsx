@@ -44,6 +44,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type { TaskPluginOption } from '../../api'
 import {
+  CHANNEL_TYPE_CODEBUDDY,
   CHANNEL_TYPE_OLLAMA,
   CHANNEL_TYPE_SGLANG,
   CHANNEL_TYPE_VLLM,
@@ -255,7 +256,8 @@ test('changing built-in providers updates server-provided URL placeholders witho
   await user.type(address, 'https://custom.example')
 
   await user.click(screen.getByRole('button', { name: 'Change provider' }))
-  await user.click(screen.getByRole('option', { name: /^Gemini / }))
+  // Gemini Veo (96) also starts with "Gemini", so target the type explicitly.
+  await user.click(screen.getByRole('option', { name: /^Gemini Built-in #24$/ }))
   const geminiAddress = screen.getByRole('textbox', { name: 'Base URL' })
   expect(geminiAddress).toHaveAttribute(
     'placeholder',
@@ -3223,6 +3225,33 @@ test('AWS interface selection is disabled without sensitive channel write permis
   expect(
     await screen.findByRole('combobox', { name: 'AWS API' })
   ).toBeDisabled()
+})
+
+test('CodeBuddy access mode offers Small Raccoon and Media and saves the choice to settings', async () => {
+  editingChannel = {
+    ...editingChannel,
+    type: CHANNEL_TYPE_CODEBUDDY,
+    settings: '{}',
+  }
+  const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+
+  const selector = await screen.findByRole('combobox', { name: 'Access Mode' })
+  await user.click(selector)
+  expect(
+    screen.getByRole('option', { name: 'Small Raccoon' })
+  ).toBeInTheDocument()
+  expect(screen.getByRole('option', { name: 'Media' })).toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: 'Small Raccoon' }))
+  expect(selector).toHaveTextContent('Small Raccoon')
+
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { settings: string }
+  expect(JSON.parse(payload.settings)).toMatchObject({
+    codebuddy_region: 'raccoon',
+  })
 })
 
 function getFallbackModelSwitch(): HTMLElement {

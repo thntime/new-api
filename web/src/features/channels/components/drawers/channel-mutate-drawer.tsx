@@ -4986,9 +4986,10 @@ export function ChannelMutateDrawer({
               />
             )}
 
-            {/* Access mode for CodeBuddy (93): domestic, international or
-                CodeArts. Like the Cline branch above, the region marker is a
-                settings field only; switching it must not rewrite base_url. */}
+            {/* Access mode for CodeBuddy (93): domestic, international,
+                CodeArts, Small Raccoon or Media. Like the Cline branch above,
+                the region marker is a settings field only; switching it must
+                not rewrite base_url. */}
             {currentType === CHANNEL_TYPE_CODEBUDDY && (
               <FormField
                 control={form.control}
@@ -5002,12 +5003,16 @@ export function ChannelMutateDrawer({
                         { value: 'cn', label: t('Domestic') },
                         { value: 'intl', label: t('International') },
                         { value: 'codearts', label: t('CodeArts') },
+                        { value: 'raccoon', label: t('Small Raccoon') },
+                        { value: 'media', label: t('Media') },
                       ]}
                       onValueChange={(value) => {
                         const region =
                           value === 'cn' ||
                           value === 'intl' ||
-                          value === 'codearts'
+                          value === 'codearts' ||
+                          value === 'raccoon' ||
+                          value === 'media'
                             ? value
                             : ''
                         field.onChange(region)
@@ -5028,6 +5033,10 @@ export function ChannelMutateDrawer({
                           <SelectItem value='codearts'>
                             {t('CodeArts')}
                           </SelectItem>
+                          <SelectItem value='raccoon'>
+                            {t('Small Raccoon')}
+                          </SelectItem>
+                          <SelectItem value='media'>{t('Media')}</SelectItem>
                         </SelectGroup>
                       </SelectContent>
                     </Select>

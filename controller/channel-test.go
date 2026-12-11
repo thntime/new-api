@@ -114,6 +114,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeDoubaoVideo,
 		constant.ChannelTypeVidu,
 		constant.ChannelTypeTaskPlugin,
+		// Gemini Veo 只承载任务插件桥接的图片/视频生成，没有文本端点可测。
+		constant.ChannelTypeGeminiVeo,
 	}
 	// A task plugin channel whose plugin has relay routes tests like an
 	// Advanced Custom channel.

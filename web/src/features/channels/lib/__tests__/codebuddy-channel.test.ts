@@ -31,6 +31,7 @@ import {
   channelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
+  transformFormDataToUpdatePayload,
 } from '../channel-form'
 import { getChannelTypeIcon } from '../channel-utils'
 import { channelSchema } from '../../types'
@@ -81,7 +82,7 @@ describe('CodeBuddy access mode', () => {
     expect(CHANNEL_FORM_DEFAULT_VALUES.codebuddy_region).toBe('')
   })
 
-  test('accepts cn, intl, codearts and empty in the form schema', () => {
+  test('accepts cn, intl, codearts, raccoon, media and empty in the form schema', () => {
     expect(
       channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'cn' }))
         .success
@@ -94,6 +95,15 @@ describe('CodeBuddy access mode', () => {
       channelFormSchema.safeParse(
         codebuddyForm({ codebuddy_region: 'codearts' })
       ).success
+    ).toBe(true)
+    expect(
+      channelFormSchema.safeParse(
+        codebuddyForm({ codebuddy_region: 'raccoon' })
+      ).success
+    ).toBe(true)
+    expect(
+      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'media' }))
+        .success
     ).toBe(true)
     expect(
       channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: '' }))
@@ -135,6 +145,60 @@ describe('CodeBuddy access mode', () => {
     ).toBe(false)
   })
 
+  test('writes the Small Raccoon and Media access modes on create', () => {
+    const raccoonPayload = transformFormDataToCreatePayload(
+      codebuddyForm({ codebuddy_region: 'raccoon' })
+    )
+    expect(
+      JSON.parse(raccoonPayload.channel.settings as string).codebuddy_region
+    ).toBe('raccoon')
+
+    const mediaPayload = transformFormDataToCreatePayload(
+      codebuddyForm({ codebuddy_region: 'media' })
+    )
+    expect(
+      JSON.parse(mediaPayload.channel.settings as string).codebuddy_region
+    ).toBe('media')
+  })
+
+  test('writes and clears the Small Raccoon and Media access modes on update', () => {
+    const raccoonUpdate = transformFormDataToUpdatePayload(
+      codebuddyForm({ codebuddy_region: 'raccoon' }),
+      42
+    )
+    expect(
+      JSON.parse(raccoonUpdate.settings as string).codebuddy_region
+    ).toBe('raccoon')
+
+    const mediaUpdate = transformFormDataToUpdatePayload(
+      codebuddyForm({ codebuddy_region: 'media' }),
+      42
+    )
+    expect(JSON.parse(mediaUpdate.settings as string).codebuddy_region).toBe(
+      'media'
+    )
+
+    const clearedUpdate = transformFormDataToUpdatePayload(
+      codebuddyForm({ codebuddy_region: '' }),
+      42
+    )
+    expect(
+      'codebuddy_region' in JSON.parse(clearedUpdate.settings as string)
+    ).toBe(false)
+  })
+
+  test('leaves base_url untouched when the access mode changes', () => {
+    for (const region of ['raccoon', 'media'] as const) {
+      const payload = transformFormDataToCreatePayload(
+        codebuddyForm({
+          codebuddy_region: region,
+          base_url: 'https://codebuddy.example.com',
+        })
+      )
+      expect(payload.channel.base_url).toBe('https://codebuddy.example.com')
+    }
+  })
+
   test('round-trips the region marker and falls back to empty for unknown values', () => {
     const channel = channelSchema.parse({
       id: 1,
@@ -159,6 +223,22 @@ describe('CodeBuddy access mode', () => {
     expect(
       transformChannelToFormDefaults(codeArtsChannel).codebuddy_region
     ).toBe('codearts')
+
+    const raccoonChannel = channelSchema.parse({
+      ...channel,
+      settings: JSON.stringify({ codebuddy_region: 'raccoon' }),
+    })
+    expect(
+      transformChannelToFormDefaults(raccoonChannel).codebuddy_region
+    ).toBe('raccoon')
+
+    const mediaChannel = channelSchema.parse({
+      ...channel,
+      settings: JSON.stringify({ codebuddy_region: 'media' }),
+    })
+    expect(transformChannelToFormDefaults(mediaChannel).codebuddy_region).toBe(
+      'media'
+    )
 
     const unknown = channelSchema.parse({
       ...channel,

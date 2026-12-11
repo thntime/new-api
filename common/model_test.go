@@ -48,3 +48,21 @@ func TestDeepSeekToolRoutingNamesReportTheirEndpoint(t *testing.T) {
 		constant.EndpointTypeAnthropic,
 	}, common.GetEndpointTypesByChannelType(constant.ChannelTypeDeepSeek, "deepseek-flash"))
 }
+
+// Gemini Veo 渠道只由任务插件桥接图片与视频生成：它声明这两个端点，没有文本端点；
+// 图片模型名不会让图片端点重复出现。
+func TestGeminiVeoChannelEndpointTypes(t *testing.T) {
+	want := []constant.EndpointType{constant.EndpointTypeImageGeneration, constant.EndpointTypeOpenAIVideo}
+	for _, name := range []string{"gemini-4-hydrogen", "gemini-4-neon", "raccoon-image-gen"} {
+		assert.Equal(t, want, common.GetEndpointTypesByChannelType(constant.ChannelTypeGeminiVeo, name), name)
+	}
+}
+
+// CodeBuddy 的媒体接入方式用图片模型名区分生图：这些模型必须拿到图片端点，
+// 而对话模型不能。
+func TestCodeBuddyMediaModelsReportImageEndpoint(t *testing.T) {
+	for _, name := range []string{"hunyuan-image-alpha", "hunyuan-image-v3.0-art", "raccoon-image-gen"} {
+		assert.Contains(t, common.GetEndpointTypesByChannelType(constant.ChannelTypeCodeBuddy, name), constant.EndpointTypeImageGeneration, name)
+	}
+	assert.NotContains(t, common.GetEndpointTypesByChannelType(constant.ChannelTypeCodeBuddy, "glm-4.6"), constant.EndpointTypeImageGeneration)
+}

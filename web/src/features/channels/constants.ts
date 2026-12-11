@@ -34,6 +34,7 @@ export const CHANNEL_TYPE_NEW_API = 60
 export const CHANNEL_TYPE_OPENCODE_GO = 99
 export const CHANNEL_TYPE_COMMANDCODE = 98
 export const CHANNEL_TYPE_SENSENOVA = 97
+export const CHANNEL_TYPE_GEMINI_VEO = 96
 export const CHANNEL_TYPE_RADEON_CLOUD = 95
 export const CHANNEL_TYPE_CLINE = 94
 export const CHANNEL_TYPE_CODEBUDDY = 93
@@ -109,6 +110,7 @@ export const CHANNEL_TYPES = {
   93: 'CodeBuddy',
   94: 'Cline',
   95: 'AMD Radeon Cloud',
+  96: 'Gemini Veo',
   97: 'SenseNova',
   98: 'CommandCode',
   99: 'OpenCode Go',
@@ -198,6 +200,9 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
   93: { descriptionKey: 'Connect to CodeBuddy model services' },
   94: { descriptionKey: 'Connect to Cline model services' },
   95: { descriptionKey: 'Connect to AMD Radeon Cloud model services' },
+  96: {
+    descriptionKey: 'Connect to Gemini Veo image and video generation services',
+  },
   97: { descriptionKey: 'Connect to SenseNova model services' },
   98: { descriptionKey: 'Connect to CommandCode model services' },
   99: { descriptionKey: 'Connect to OpenCode Go model services' },
@@ -209,7 +214,7 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 24, 33, 43, 3, 41, 17, 45, 25, 26, 23, 48, 60, 58, 59, 61, 42, 34, 20,
   4, 40, 27, 15, 46, 18, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21, 44,
-  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 62, 63, 93, 94, 95, 97, 98, 99,
+  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 62, 63, 93, 94, 95, 96, 97, 98, 99,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {
@@ -527,6 +532,9 @@ export const FIELD_DESCRIPTIONS = {
 // Channel Type Specific Configurations
 // ============================================================================
 
+// Gemini Veo (96) is a web-driven image/video generation channel like Kling
+// (50), Jimeng (51), Vidu (52) and Sora (55): it has no upstream model listing
+// route, so it is deliberately absent from this set.
 export const MODEL_FETCHABLE_TYPES = new Set([
   1, 4, 14, 17, 20, 23, 24, 25, 26, 27, 31, 34, 35, 40, 42, 43, 45, 47, 48, 57,
   58, 59, 60, 62, 63, 93, 94, 95, 97, 98, 99,

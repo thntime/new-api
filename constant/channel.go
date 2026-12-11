@@ -64,6 +64,7 @@ const (
 	ChannelTypeCodeBuddy      = 93
 	ChannelTypeCline          = 94
 	ChannelTypeRadeonCloud    = 95
+	ChannelTypeGeminiVeo      = 96 // 只承载任务插件桥接的图片/视频生成，没有原生 Go 适配器
 	ChannelTypeSenseNova      = 97
 	ChannelTypeCommandCode    = 98
 	ChannelTypeOpenCodeGo     = 99
@@ -245,6 +246,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeCline:          "Cline",
 	ChannelTypeCodeBuddy:      "CodeBuddy",
 	ChannelTypeRadeonCloud:    "AMD Radeon Cloud",
+	ChannelTypeGeminiVeo:      "Gemini Veo",
 	ChannelTypeSenseNova:      "SenseNova",
 	ChannelTypeCommandCode:    "CommandCode",
 	ChannelTypeOpenCodeGo:     "OpenCode Go",

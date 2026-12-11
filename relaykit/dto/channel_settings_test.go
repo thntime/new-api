@@ -755,13 +755,32 @@ func TestChannelOtherSettingsValidateToolLossPolicy(t *testing.T) {
 
 func TestChannelOtherSettingsValidateCodeBuddyRegion(t *testing.T) {
 	require.NoError(t, (*ChannelOtherSettings)(nil).ValidateCodeBuddyRegion())
-	require.NoError(t, (&ChannelOtherSettings{}).ValidateCodeBuddyRegion())
-	require.NoError(t, (&ChannelOtherSettings{CodeBuddyRegion: "cn"}).ValidateCodeBuddyRegion())
-	require.NoError(t, (&ChannelOtherSettings{CodeBuddyRegion: "intl"}).ValidateCodeBuddyRegion())
-	require.NoError(t, (&ChannelOtherSettings{CodeBuddyRegion: "codearts"}).ValidateCodeBuddyRegion())
-	require.NoError(t, (&ChannelOtherSettings{CodeBuddyRegion: " "}).ValidateCodeBuddyRegion())
 
-	err := (&ChannelOtherSettings{CodeBuddyRegion: "eu"}).ValidateCodeBuddyRegion()
-	require.Error(t, err)
-	assert.Equal(t, "invalid codebuddy_region: eu", err.Error())
+	valid := []struct {
+		name   string
+		region string
+	}{
+		{name: "unset", region: ""},
+		{name: "cn", region: "cn"},
+		{name: "intl", region: "intl"},
+		{name: "codearts", region: "codearts"},
+		{name: "raccoon", region: "raccoon"},
+		{name: "media", region: "media"},
+		{name: "blank", region: " "},
+		{name: "padded raccoon", region: " raccoon "},
+		{name: "padded media", region: " media "},
+	}
+	for _, tt := range valid {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, (&ChannelOtherSettings{CodeBuddyRegion: tt.region}).ValidateCodeBuddyRegion())
+		})
+	}
+
+	for _, region := range []string{"eu", "raccoon_media"} {
+		t.Run("invalid/"+region, func(t *testing.T) {
+			err := (&ChannelOtherSettings{CodeBuddyRegion: region}).ValidateCodeBuddyRegion()
+			require.Error(t, err)
+			assert.Equal(t, "invalid codebuddy_region: "+region, err.Error())
+		})
+	}
 }

@@ -3,7 +3,9 @@ package relay
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	_ "github.com/QuantumNous/new-api/plugins"
@@ -50,6 +52,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/xunfei"
 	"github.com/QuantumNous/new-api/relay/channel/zhipu"
 	"github.com/QuantumNous/new-api/relay/channel/zhipu_4v"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 )
 
@@ -151,6 +154,20 @@ func GetTaskPlatform(c *gin.Context) constant.TaskPlatform {
 	}
 	channelType := c.GetInt("channel_type")
 	if channelType > 0 {
+		// 渠道类型自身承载任务插件时，settings 没写 task_plugin_key 也按类型兜底，
+		// 使按类型建的渠道不改配置就能提交任务。
+		switch channelType {
+		case constant.ChannelTypeGeminiVeo:
+			return constant.TaskPlatform("gemini_video")
+		case constant.ChannelTypeCodeBuddy:
+			// 只有媒体接入方式（media/raccoon）的任务由 workbuddy_video 承接，
+			// 其余接入方式仍按渠道类型解析。
+			settings, _ := common.GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
+			switch strings.TrimSpace(settings.CodeBuddyRegion) {
+			case "media", "raccoon":
+				return constant.TaskPlatform("workbuddy_video")
+			}
+		}
 		return constant.TaskPlatform(strconv.Itoa(channelType))
 	}
 	return constant.TaskPlatform(c.GetString("platform"))
