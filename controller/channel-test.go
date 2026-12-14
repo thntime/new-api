@@ -105,6 +105,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		ctx = context.Background()
 	}
 	tik := time.Now()
+	// Gemini Veo 不在此列：它的上游是 OpenAI 兼容网关，/v1/chat/completions 真能跑通，
+	// 是这条渠道最便宜的一次连通性检查（会话/密钥/出口任何一环坏掉都会在这里报出来）；
+	// 图片与视频端点由端点类型选择器单独测。
 	var unsupportedTestChannelTypes = []int{
 		constant.ChannelTypeMidjourney,
 		constant.ChannelTypeMidjourneyPlus,
@@ -114,8 +117,6 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeDoubaoVideo,
 		constant.ChannelTypeVidu,
 		constant.ChannelTypeTaskPlugin,
-		// Gemini Veo 只承载任务插件桥接的图片/视频生成，没有文本端点可测。
-		constant.ChannelTypeGeminiVeo,
 	}
 	// A task plugin channel whose plugin has relay routes tests like an
 	// Advanced Custom channel.
