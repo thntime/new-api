@@ -500,8 +500,9 @@ func TestSingleFallbackChannelIsTried(t *testing.T) {
 }
 
 // Through the real request path a configured-but-ineligible pool must record
-// exactly one fallback_exhausted event: the distributor aborts on the 503 and
-// the deferred termination recorder must not append a second stop event.
+// exactly one fallback_exhausted event: the distributor aborts on the 404
+// model_not_found (no channel serves this model) and the deferred termination
+// recorder must not append a second stop event.
 func TestDistributorEmptyNormalPoolRecordsSingleFallbackExhausted(t *testing.T) {
 	require.NoError(t, i18n.Init())
 
@@ -531,7 +532,7 @@ func TestDistributorEmptyNormalPoolRecordsSingleFallbackExhausted(t *testing.T) 
 	engine.ServeHTTP(recorder, c.Request)
 
 	require.NotNil(t, captured)
-	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
 	assert.True(t, captured.IsAborted(), "the request must be aborted before the relay handler")
 
 	events := service.RequestPolicy(captured).Events()

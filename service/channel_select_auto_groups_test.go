@@ -644,7 +644,7 @@ func TestFallbackExhaustedEventRecorded(t *testing.T) {
 		channel, _, selectErr := SelectChannelForRequest(ctx, modelName, param)
 		require.Nil(t, channel)
 		require.NotNil(t, selectErr)
-		assert.Equal(t, http.StatusServiceUnavailable, selectErr.StatusCode)
+		assert.Equal(t, http.StatusNotFound, selectErr.StatusCode)
 		assert.True(t, selectErr.NoAvailableChannel)
 
 		events := RequestPolicy(ctx).Events()
@@ -665,7 +665,7 @@ func TestFallbackExhaustedEventRecorded(t *testing.T) {
 		channel, _, selectErr := SelectChannelForRequest(ctx, modelName, param)
 		require.Nil(t, channel)
 		require.NotNil(t, selectErr)
-		assert.Equal(t, http.StatusServiceUnavailable, selectErr.StatusCode)
+		assert.Equal(t, http.StatusNotFound, selectErr.StatusCode)
 		assert.True(t, selectErr.NoAvailableChannel)
 		assert.Empty(t, RequestPolicy(ctx).Events(), "an unconfigured pool must not record events")
 	})
@@ -841,7 +841,7 @@ func TestFallbackSwitchOffMatchesUnmarkedPool(t *testing.T) {
 		unmarkedOn := run(nil, true)
 
 		require.Equal(t, -1, markedOff.channelID)
-		require.Equal(t, http.StatusServiceUnavailable, markedOff.status)
+		require.Equal(t, http.StatusNotFound, markedOff.status)
 		require.True(t, markedOff.noChannel)
 		require.Zero(t, markedOff.exhausted, "switch off must not record fallback_exhausted")
 		require.False(t, markedOff.stage)
