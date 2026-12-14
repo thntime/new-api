@@ -690,7 +690,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, otherSettings)
 	common.SetContextKey(c, constant.ContextKeyProviderPlugin, providerPlugin)
 	// 渠道 settings 里绑定的任务插件在本次请求上生效：类型 61 的专用插件渠道与
-	// 自身承载插件的渠道类型（CodeBuddy 93、Gemini Veo 96 等）走同一条规则。
+	// 自身承载插件的渠道类型（CodeBuddy 93、Gemini Veo 92 等）走同一条规则。
 	// New API 渠道绑定的是上游插件列表，只有本次请求真正执行的那个插件才算它的。
 	if channel.Type == constant.ChannelTypeNewAPI {
 		// The bound plugin verified above executes; ordinary requests through

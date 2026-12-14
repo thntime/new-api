@@ -146,7 +146,7 @@ func TestCodeBuddyChannelTypeRegistration(t *testing.T) {
 
 // Gemini Veo 渠道没有内置上游地址：地址由管理员填写，任务插件按渠道类型驱动它。
 func TestGeminiVeoChannelTypeRegistration(t *testing.T) {
-	require.Equal(t, 96, ChannelTypeGeminiVeo)
+	require.Equal(t, 92, ChannelTypeGeminiVeo)
 	require.Less(t, ChannelTypeGeminiVeo, ChannelTypeDummy, "渠道类型必须落在计数哨兵之前")
 	require.Equal(t, "Gemini Veo", GetChannelTypeName(ChannelTypeGeminiVeo))
 	require.Empty(t, GetChannelBaseURL(ChannelTypeGeminiVeo))

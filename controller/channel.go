@@ -589,7 +589,7 @@ func normalizePluginConfig(channel *model.Channel, plugin *jsplugin.LoadedPlugin
 
 // channelCarriesTaskPlugin reports whether the channel runs a task plugin of its
 // own: the dedicated plugin channel (type 61), or a built-in channel type whose
-// settings bind one (CodeBuddy 93, Gemini Veo 96, …). A New API channel binds a
+// settings bind one (CodeBuddy 93, Gemini Veo 92, …). A New API channel binds a
 // list of upstream plugins instead and keeps its own save rules. A request that
 // leaves the type out (0) does not name a type, so it is not judged here.
 func channelCarriesTaskPlugin(channel *model.Channel) bool {
@@ -630,7 +630,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return common.NewMessage("Plugin {{plugin}} only processes requests and cannot be a channel type", map[string]any{"plugin": pluginKey})
 		}
 		// 只有专用插件渠道（61）把插件默认 base URL 落到渠道上：自带插件的渠道类型
-		// （CodeBuddy 93、Gemini Veo 96 等）的 base URL 是它自己的上游地址。
+		// （CodeBuddy 93、Gemini Veo 92 等）的 base URL 是它自己的上游地址。
 		if channel.Type == constant.ChannelTypeTaskPlugin && (channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "") {
 			// The plugin default is persisted onto the channel instead of being
 			// resolved per request, so the destination host stays an auditable

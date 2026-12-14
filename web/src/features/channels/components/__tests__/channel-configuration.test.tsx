@@ -256,7 +256,7 @@ test('changing built-in providers updates server-provided URL placeholders witho
   await user.type(address, 'https://custom.example')
 
   await user.click(screen.getByRole('button', { name: 'Change provider' }))
-  // Gemini Veo (96) also starts with "Gemini", so target the type explicitly.
+  // Gemini Veo (92) also starts with "Gemini", so target the type explicitly.
   await user.click(screen.getByRole('option', { name: /^Gemini Built-in #24$/ }))
   const geminiAddress = screen.getByRole('textbox', { name: 'Base URL' })
   expect(geminiAddress).toHaveAttribute(

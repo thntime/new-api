@@ -220,7 +220,7 @@ func TestChannelSatisfiesFilters(t *testing.T) {
 	assert.Equal(t, dto.FilterRequestPath, kind)
 }
 
-// 插件用 meta.channelTypes 声明自己服务的渠道类型：非 61 的渠道（Gemini Veo 96、
+// 插件用 meta.channelTypes 声明自己服务的渠道类型：非 61 的渠道（Gemini Veo 92、
 // CodeBuddy 93）凭类型声明即可通过身份与端点过滤，没声明的类型仍被拒绝。
 func TestChannelMatchesFilterAdmitsDeclaredChannelTypes(t *testing.T) {
 	veo := &Channel{Id: 4, Type: constant.ChannelTypeGeminiVeo}

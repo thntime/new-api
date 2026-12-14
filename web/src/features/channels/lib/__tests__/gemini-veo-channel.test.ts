@@ -20,9 +20,9 @@ import { describe, expect, test } from 'vitest'
 
 import {
   CHANNEL_PROVIDER_PRESENTATION,
+  CHANNEL_TYPE_CODEBUDDY,
   CHANNEL_TYPE_GEMINI_VEO,
   CHANNEL_TYPE_OPTIONS,
-  CHANNEL_TYPE_SENSENOVA,
   CHANNEL_TYPES,
   MODEL_FETCHABLE_TYPES,
 } from '../../constants'
@@ -31,21 +31,21 @@ import { getChannelTypeIcon } from '../channel-utils'
 
 describe('Gemini Veo channel registration', () => {
   test('registers the type id, label, display order and presentation', () => {
-    expect(CHANNEL_TYPE_GEMINI_VEO).toBe(96)
+    expect(CHANNEL_TYPE_GEMINI_VEO).toBe(92)
     expect(CHANNEL_TYPES[CHANNEL_TYPE_GEMINI_VEO]).toBe('Gemini Veo')
     expect(
       CHANNEL_TYPE_OPTIONS.find(
         (item) => item.value === CHANNEL_TYPE_GEMINI_VEO
       )
     ).toStrictEqual({ value: CHANNEL_TYPE_GEMINI_VEO, label: 'Gemini Veo' })
-    // Sits right before SenseNova (97) so the selector keeps ascending ids.
+    // Sits right before CodeBuddy (93) so the selector keeps ascending ids.
     expect(
       CHANNEL_TYPE_OPTIONS.findIndex(
         (item) => item.value === CHANNEL_TYPE_GEMINI_VEO
       ) + 1
     ).toBe(
       CHANNEL_TYPE_OPTIONS.findIndex(
-        (item) => item.value === CHANNEL_TYPE_SENSENOVA
+        (item) => item.value === CHANNEL_TYPE_CODEBUDDY
       )
     )
     expect(

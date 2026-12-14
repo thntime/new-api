@@ -99,7 +99,7 @@ func TestJSONModelRoutingUsesReadersForDiskBodies(t *testing.T) {
 	}
 }
 
-// 渠道类型本身承载任务插件：settings 绑定了插件的渠道（CodeBuddy 93、Gemini Veo 96）
+// 渠道类型本身承载任务插件：settings 绑定了插件的渠道（CodeBuddy 93、Gemini Veo 92）
 // 把该插件写进请求上下文，与专用插件渠道（61）一致；没绑定的渠道不写，New API 渠道
 // （60）仍只采用本次请求真正执行的插件。
 func TestSetupContextWritesTaskPluginKeyFromChannelSettings(t *testing.T) {
