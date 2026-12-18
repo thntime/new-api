@@ -39,6 +39,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'API2GPT',
   'Access Key ID',
   'AccessKey / SecretAccessKey',
+  'AstrLink',
   'AZURE_OPENAI_ENDPOINT *',
   'Baidu V2',
   'CC Switch',

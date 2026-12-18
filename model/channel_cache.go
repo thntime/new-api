@@ -395,25 +395,19 @@ func getRandomSatisfiedChannel(
 		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
 	}
 
-	if channel := pickWeightedChannel(targetChannels); channel != nil {
-		return channel, nil
-	}
-	// return null if no channel is not found
-	return nil, errors.New("channel not found")
+	return PickWeightedChannel(targetChannels)
 }
 
-// pickWeightedChannel picks one channel from a single priority layer by weighted
-// random, applying the historical smoothing rules. It returns nil when the draw
-// matches no channel.
-func pickWeightedChannel(targetChannels []*Channel) *Channel {
+// PickWeightedChannel selects among channels at the same priority. A set
+// with only zero weights is distributed uniformly.
+func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
 	if len(targetChannels) == 0 {
-		return nil
+		return nil, errors.New("no channel found")
 	}
 	sumWeight := 0
 	for _, channel := range targetChannels {
 		sumWeight += channel.GetWeight()
 	}
-
 	// smoothing factor and adjustment
 	smoothingFactor := 1
 	smoothingAdjustment := 0
@@ -438,10 +432,18 @@ func pickWeightedChannel(targetChannels []*Channel) *Channel {
 	for _, channel := range targetChannels {
 		randomWeight -= channel.GetWeight()*smoothingFactor + smoothingAdjustment
 		if randomWeight < 0 {
-			return channel
+			return channel, nil
 		}
 	}
-	return nil
+	// return null if no channel is not found
+	return nil, errors.New("channel not found")
+}
+
+// pickWeightedChannel keeps the local fallback callers' nullable result while
+// sharing the upstream weighted selection implementation.
+func pickWeightedChannel(targetChannels []*Channel) *Channel {
+	channel, _ := PickWeightedChannel(targetChannels)
+	return channel
 }
 
 func CacheGetChannel(id int) (*Channel, error) {
