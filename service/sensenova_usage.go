@@ -337,13 +337,13 @@ func loginSenseNovaWithClient(baseClient *http.Client, username, password string
 	}
 
 	// 步骤 B：账号密码登录 → 返回授权重定向地址（字段名 redirect）。
-	loginPayload, err := common.Marshal(map[string]string{
-		"challenge":   loginChallenge,
-		"tenant_code": "",
-		"username":    username,
-		"password":    password,
-		"login_type":  "username",
-		"code_key":    "",
+	// 2026-12-14 起上游只接受这组字段；旧的 tenant_code/login_type/code_key
+	// 已不再兼容，会得到 HTTP 400 invalidArgument。
+	loginPayload, err := common.Marshal(map[string]any{
+		"username":   username,
+		"password":   password,
+		"challenge":  loginChallenge,
+		"is_encrypt": false,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sensenova 登录失败: 构造登录请求失败: %w", err)
@@ -366,11 +366,8 @@ func loginSenseNovaWithClient(baseClient *http.Client, username, password string
 	if err != nil {
 		return nil, fmt.Errorf("sensenova 登录失败: 读取登录响应失败: %w", err)
 	}
-	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("sensenova 登录失败: 用户名或密码错误")
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("sensenova 登录失败: 登录接口返回 %d", resp.StatusCode)
+		return nil, senseNovaLoginError(resp.StatusCode, loginBody)
 	}
 	var loginResp struct {
 		Redirect string `json:"redirect"`
@@ -424,6 +421,50 @@ func loginSenseNovaWithClient(baseClient *http.Client, username, password string
 		return nil, fmt.Errorf("sensenova 登录失败: %w", err)
 	}
 	return token, nil
+}
+
+// senseNovaLoginError 将登录接口的结构化错误转成可操作的提示。上游把账号
+// 密码错误、请求字段不合法和验证码校验失败都放在 HTTP 400 的 details[].
+// reason 里；只按状态码判断会把接口改版误报成密码错误。
+func senseNovaLoginError(status int, body []byte) error {
+	var parsed struct {
+		Message string `json:"message"`
+		Details []struct {
+			Reason  string `json:"reason"`
+			Message string `json:"message"`
+		} `json:"details"`
+	}
+	if err := common.Unmarshal(body, &parsed); err != nil {
+		return fmt.Errorf("sensenova 登录失败: 登录接口返回 %d", status)
+	}
+	var detailMessage string
+	for _, detail := range parsed.Details {
+		message := strings.TrimSpace(detail.Message)
+		if message != "" && detailMessage == "" {
+			detailMessage = message
+		}
+		switch detail.Reason {
+		case "incorrectUsernameOrPassword":
+			return fmt.Errorf("sensenova 登录失败: 用户名或密码错误")
+		case "invalidArgument":
+			if message == "" {
+				message = "无效参数"
+			}
+			return fmt.Errorf("sensenova 登录失败: 登录请求参数无效: %s", message)
+		case "invalidCaptcha":
+			if message == "" {
+				message = "需要完成验证码"
+			}
+			return fmt.Errorf("sensenova 登录失败: 验证码校验失败: %s", message)
+		}
+	}
+	if detailMessage != "" {
+		return fmt.Errorf("sensenova 登录失败: %s", detailMessage)
+	}
+	if message := strings.TrimSpace(parsed.Message); message != "" {
+		return fmt.Errorf("sensenova 登录失败: 登录接口返回 %d: %s", status, message)
+	}
+	return fmt.Errorf("sensenova 登录失败: 登录接口返回 %d", status)
 }
 
 // refreshSenseNovaToken 用 refresh_token 换取新访问令牌。

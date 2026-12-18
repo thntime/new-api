@@ -200,6 +200,19 @@ func senseNovaLoginHandler(steps *senseNovaLoginSteps) func(m *senseNovaMockTran
 			}, ""), nil
 		case req.Method == http.MethodPost && req.URL.Host == "iam.sensecoreapi.cn":
 			// 步骤 B：账号密码登录
+			var payload map[string]any
+			if err := common.Unmarshal([]byte(readSenseNovaReqBody(req)), &payload); err != nil {
+				return senseNovaMockResponse(http.StatusBadRequest, nil, `{"message":"InvalidArgument","details":[{"reason":"invalidArgument"}]}`), nil
+			}
+			for _, legacyField := range []string{"tenant_code", "login_type", "code_key"} {
+				if _, present := payload[legacyField]; present {
+					// 2026-12-14 后的真实接口会直接拒绝旧字段。
+					return senseNovaMockResponse(http.StatusBadRequest, nil, `{"message":"InvalidArgument","details":[{"reason":"invalidArgument","message":"无效参数"}]}`), nil
+				}
+			}
+			if _, present := payload["is_encrypt"]; !present {
+				return senseNovaMockResponse(http.StatusBadRequest, nil, `{"message":"InvalidArgument","details":[{"reason":"invalidArgument","message":"无效参数"}]}`), nil
+			}
 			return senseNovaMockResponse(steps.bStatus, nil, steps.bBody), nil
 		case req.Method == http.MethodPost && req.URL.Host == "signin.sensecore.cn" &&
 			strings.HasPrefix(req.URL.Path, "/oauth2/token"):
@@ -250,14 +263,14 @@ func TestLoginSenseNovaFlow(t *testing.T) {
 	assert.Equal(t, "https://platform.sensenova.cn/login", b.Header.Get("Referer"))
 	assert.Equal(t, "https://platform.sensenova.cn", b.Header.Get("Origin"))
 	assert.Equal(t, "zh-CN", b.Header.Get("Accept-Language"))
-	var loginBody map[string]string
+	var loginBody map[string]any
 	require.NoError(t, common.Unmarshal([]byte(transport.body(1)), &loginBody))
-	assert.Equal(t, senseNovaMockChallenge, loginBody["challenge"])
-	assert.Equal(t, "", loginBody["tenant_code"])
-	assert.Equal(t, "user-1", loginBody["username"])
-	assert.Equal(t, "pass-1", loginBody["password"])
-	assert.Equal(t, "username", loginBody["login_type"])
-	assert.Equal(t, "", loginBody["code_key"])
+	assert.Equal(t, map[string]any{
+		"username":   "user-1",
+		"password":   "pass-1",
+		"challenge":  senseNovaMockChallenge,
+		"is_encrypt": false,
+	}, loginBody, "登录请求必须使用 2026-12-14 后的新版字段，不能再带 tenant_code/login_type/code_key")
 
 	// 步骤 C：授权回调重定向链（3 跳：redirect → consent 页 → 授权页 → code）
 	c1 := transport.request(2)
@@ -325,8 +338,38 @@ func TestLoginSenseNovaFlowErrors(t *testing.T) {
 	}{
 		{name: "auth step not 302", mut: func(s *senseNovaLoginSteps) { s.aStatus = http.StatusOK }, want: "授权接口返回 200"},
 		{name: "auth location missing login_challenge", mut: func(s *senseNovaLoginSteps) { s.aLocation = "https://platform.sensenova.cn/login" }, want: "缺少 login_challenge"},
-		{name: "login rejected 400", mut: func(s *senseNovaLoginSteps) { s.bStatus = http.StatusBadRequest }, want: "用户名或密码错误"},
-		{name: "login rejected 403", mut: func(s *senseNovaLoginSteps) { s.bStatus = http.StatusForbidden }, want: "用户名或密码错误"},
+		{
+			name: "login rejected with incorrect credentials",
+			mut: func(s *senseNovaLoginSteps) {
+				s.bStatus = http.StatusBadRequest
+				s.bBody = `{"code":3,"message":"InvalidArgument","details":[{"reason":"incorrectUsernameOrPassword","message":"账号或密码错误，请检查输入。"}]}`
+			},
+			want: "用户名或密码错误",
+		},
+		{
+			name: "login rejected with invalid argument",
+			mut: func(s *senseNovaLoginSteps) {
+				s.bStatus = http.StatusBadRequest
+				s.bBody = `{"code":3,"message":"InvalidArgument","details":[{"reason":"invalidArgument","message":"无效参数"}]}`
+			},
+			want: "登录请求参数无效: 无效参数",
+		},
+		{
+			name: "login rejected with invalid captcha",
+			mut: func(s *senseNovaLoginSteps) {
+				s.bStatus = http.StatusBadRequest
+				s.bBody = `{"code":3,"message":"InvalidArgument","details":[{"reason":"invalidCaptcha","message":"请完成验证码校验"}]}`
+			},
+			want: "验证码校验失败: 请完成验证码校验",
+		},
+		{
+			name: "login rejected without structured reason",
+			mut: func(s *senseNovaLoginSteps) {
+				s.bStatus = http.StatusBadRequest
+				s.bBody = `not-json`
+			},
+			want: "登录接口返回 400",
+		},
 		{name: "login empty redirect", mut: func(s *senseNovaLoginSteps) { s.bBody = `{"redirect":""}` }, want: "未返回跳转地址"},
 		{name: "login redirect to foreign host", mut: func(s *senseNovaLoginSteps) { s.bBody = `{"redirect":"https://evil.example/x"}` }, want: "跳转地址非法"},
 		{name: "login response not json", mut: func(s *senseNovaLoginSteps) { s.bBody = `not-json` }, want: "解析登录响应失败"},
@@ -348,6 +391,13 @@ func TestLoginSenseNovaFlowErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.want)
 		})
 	}
+}
+
+func TestClassifySenseNovaUsageErrorLoginReasons(t *testing.T) {
+	assert.Equal(t, SenseNovaErrorCodeNone, ClassifySenseNovaUsageError(nil))
+	assert.Equal(t, SenseNovaErrorCodeLoginFailed, ClassifySenseNovaUsageError(fmt.Errorf("sensenova 登录失败: 登录请求参数无效: 无效参数")))
+	assert.Equal(t, SenseNovaErrorCodeLoginFailed, ClassifySenseNovaUsageError(fmt.Errorf("sensenova 登录失败: 验证码校验失败: 请完成验证码校验")))
+	assert.Equal(t, SenseNovaErrorCodeLoginFailed, ClassifySenseNovaUsageError(fmt.Errorf("sensenova 登录失败: 用户名或密码错误")))
 }
 
 func TestParseSenseNovaPoolUsageRealFixture(t *testing.T) {

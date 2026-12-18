@@ -5,6 +5,7 @@
 - 最大风险：system task 按 type 单例，需要独立调度槽与共享 channel_test 活动键；上游 9 个冲突要保本地功能。
 - 任务 1 已完成：合并 014325359，9 个冲突已解；locale 并集 8209 键，i18n missing/extras 为 0。
 - 合并后修复：上游带入的 group-filter.test.tsx fixture 缺 is_fallback（配合本地类型），已补；类型检查通过。
-- 任务 2 已完成：新增 channel_test_schedules 列表、三模式独立调度槽、共享 channel_test 活动键与计划列表 UI；旧单模式兼容。
+- 任务 2 已完成并提交 eddb72191：新增 channel_test_schedules 列表、三模式独立调度槽、共享 channel_test 活动键与计划列表 UI；旧单模式兼容。
 - 任务 2 验证：后端定向测试、前端 37 项（其中渠道健康 7、设置 30）与类型检查通过；含假上游实际请求和共享键串行测试。
-- 当前状态：多计划改动待提交；下一步完成 SenseNova 登录回归验证后分别提交。
+- 任务 3 已完成：SenseNova 登录改为 username/password/challenge/is_encrypt:false，移除旧字段；400 按 details[].reason 区分密码错误、参数错误与验证码。
+- 任务 3 验证：假上游拒绝旧字段，登录和错误分类测试通过；下一步提交并做反向验证与总验收。
