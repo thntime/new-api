@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "Mises à jour depuis {{source}}",
     "Uploaded, but activation failed.": "Version envoyée, mais l’activation a échoué.",
     "Plugin routes": "Routes du plugin",
-    "{{on}} of {{total}} on": "{{on}} sur {{total}} activées"
+    "{{on}} of {{total}} on": "{{on}} sur {{total}} activées",
+    "Add schedule": "Ajouter un plan",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "Chaque plan suit son propre intervalle. Un seul test de canal peut s’exécuter à la fois.",
+    "Add at least one schedule when scheduled channel tests are enabled": "Ajoutez au moins un plan lorsque les tests de canaux planifiés sont activés",
+    "Each test mode can only be used once": "Chaque mode de test ne peut être utilisé qu’une seule fois",
+    "Interval must be at most 10080 minutes": "L’intervalle doit être d’au plus 10080 minutes",
+    "Scheduled channel test: all channels": "Test planifié des canaux : tous les canaux",
+    "Scheduled channel test: auto-disable enabled": "Test planifié des canaux : désactivation automatique activée",
+    "Scheduled channel test: recovery only": "Test planifié des canaux : récupération uniquement"
   }
 }

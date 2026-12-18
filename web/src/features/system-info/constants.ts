@@ -21,6 +21,9 @@ For commercial licensing, please contact support@quantumnous.com
 export const SYSTEM_TASK_TYPE_LABEL: Record<string, string> = {
   log_cleanup: 'Log cleanup',
   channel_test: 'Batch channel test',
+  channel_test_scheduled_all: 'Scheduled channel test: all channels',
+  channel_test_auto_ban_only: 'Scheduled channel test: auto-disable enabled',
+  channel_test_passive_recovery: 'Scheduled channel test: recovery only',
   channel_balance: 'Batch balance update',
   model_update: 'Batch upstream model update',
   midjourney_poll: 'Drawing task polling',

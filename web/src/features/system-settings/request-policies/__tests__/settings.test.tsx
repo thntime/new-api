@@ -31,6 +31,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -239,6 +240,92 @@ describe('request policy settings', () => {
       )
     }
   )
+
+  it('saves two channel test schedules with independent intervals', async () => {
+    settings['monitor_setting.auto_test_channel_enabled'] = true
+    settings['monitor_setting.channel_test_schedules'] = JSON.stringify([
+      { mode: 'scheduled_all', interval_minutes: 720 },
+    ])
+    await renderPolicies('/system-settings/request-policies/health')
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add schedule' })
+    )
+    const secondRow = screen.getByRole('group', {
+      name: 'Scheduled test options 2',
+    })
+    await userEvent.click(within(secondRow).getByRole('combobox'))
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: 'Check channels awaiting recovery only',
+      })
+    )
+    expect(
+      within(secondRow).getByRole('spinbutton', {
+        name: 'Test interval (minutes)',
+      })
+    ).toHaveValue(60)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            'monitor_setting.channel_test_schedules': JSON.stringify([
+              { mode: 'scheduled_all', interval_minutes: 720 },
+              { mode: 'passive_recovery', interval_minutes: 60 },
+            ]),
+          },
+        }
+      )
+    )
+  })
+
+  it('rejects a duplicate channel test mode before saving', async () => {
+    settings['monitor_setting.auto_test_channel_enabled'] = true
+    settings['monitor_setting.channel_test_schedules'] = JSON.stringify([
+      { mode: 'scheduled_all', interval_minutes: 720 },
+    ])
+    await renderPolicies('/system-settings/request-policies/health')
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add schedule' })
+    )
+    const secondRow = screen.getByRole('group', {
+      name: 'Scheduled test options 2',
+    })
+    await userEvent.click(within(secondRow).getByRole('combobox'))
+    await userEvent.click(
+      await screen.findByRole('option', {
+        name: 'Actively check all channels',
+      })
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(
+      await screen.findByText('Each test mode can only be used once')
+    ).toBeVisible()
+    expect(api.patch).not.toHaveBeenCalled()
+  })
+
+  it('rejects an enabled channel test switch with no schedules', async () => {
+    settings['monitor_setting.auto_test_channel_enabled'] = false
+    settings['monitor_setting.channel_test_schedules'] = '[]'
+    await renderPolicies('/system-settings/request-policies/health')
+
+    await userEvent.click(
+      await screen.findByRole('switch', { name: 'Scheduled channel tests' })
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(
+      await screen.findByText(
+        'Add at least one schedule when scheduled channel tests are enabled'
+      )
+    ).toBeVisible()
+    expect(api.patch).not.toHaveBeenCalled()
+  })
 
   it('invalid retry status ranges show validation and do not write options', async () => {
     await renderPolicies('/system-settings/request-policies/retry')

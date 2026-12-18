@@ -63,7 +63,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_schedules", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -159,6 +159,32 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	default:
 		return nil, fmt.Errorf("invalid channel test mode")
 	}
+	channelTestEnabled, err := strconv.ParseBool(raw["monitor_setting.auto_test_channel_enabled"])
+	if err != nil {
+		return nil, fmt.Errorf("invalid boolean: monitor_setting.auto_test_channel_enabled")
+	}
+	schedules := []operation_setting.ChannelTestSchedule{}
+	if strings.TrimSpace(raw[operation_setting.ChannelTestSchedulesOptionKey]) == "null" {
+		if channelTestEnabled {
+			legacyMinutes, _ := strconv.ParseFloat(raw["monitor_setting.auto_test_channel_minutes"], 64)
+			schedules = []operation_setting.ChannelTestSchedule{
+				operation_setting.LegacyChannelTestSchedule(raw["monitor_setting.channel_test_mode"], legacyMinutes),
+			}
+		}
+	} else {
+		schedules, err = operation_setting.ParseChannelTestSchedules(raw[operation_setting.ChannelTestSchedulesOptionKey])
+		if err != nil {
+			return nil, err
+		}
+		if len(schedules) == 0 && channelTestEnabled {
+			return nil, fmt.Errorf("at least one channel test schedule is required when scheduled channel tests are enabled")
+		}
+	}
+	encodedSchedules, err := common.Marshal(schedules)
+	if err != nil {
+		return nil, err
+	}
+	raw[operation_setting.ChannelTestSchedulesOptionKey] = string(encodedSchedules)
 
 	if snapshot.Affinity.MaxEntries < 0 || snapshot.Affinity.DefaultTTLSeconds < 0 {
 		return nil, fmt.Errorf("invalid affinity cache limits")
@@ -217,6 +243,13 @@ func UpdateRequestPolicyOptions(values map[string]string) error {
 			return fmt.Errorf("not a request policy option: %s", key)
 		}
 		options[key] = value
+	}
+	if operation_setting.GetMonitorSetting().ChannelTestSchedules == nil {
+		if _, provided := values[operation_setting.ChannelTestSchedulesOptionKey]; !provided {
+			if enabled, err := strconv.ParseBool(options["monitor_setting.auto_test_channel_enabled"]); err == nil && !enabled {
+				options[operation_setting.ChannelTestSchedulesOptionKey] = "[]"
+			}
+		}
 	}
 	snapshot, err := BuildRequestPolicy(options)
 	if err != nil {

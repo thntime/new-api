@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "Nguồn cập nhật là {{source}}",
     "Uploaded, but activation failed.": "Đã tải lên phiên bản mới nhưng kích hoạt thất bại.",
     "Plugin routes": "Tuyến của plugin",
-    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "Đã bật {{on}}/{{total}}",
+    "Add schedule": "Thêm lịch trình",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "Mỗi lịch trình chạy theo khoảng thời gian riêng. Chỉ một lần kiểm tra kênh chạy tại một thời điểm.",
+    "Add at least one schedule when scheduled channel tests are enabled": "Thêm ít nhất một lịch trình khi bật kiểm tra kênh định kỳ",
+    "Each test mode can only be used once": "Mỗi chế độ kiểm tra chỉ được dùng một lần",
+    "Interval must be at most 10080 minutes": "Khoảng thời gian tối đa là 10080 phút",
+    "Scheduled channel test: all channels": "Kiểm tra kênh định kỳ: tất cả kênh",
+    "Scheduled channel test: auto-disable enabled": "Kiểm tra kênh định kỳ: kênh bật tự động vô hiệu hóa",
+    "Scheduled channel test: recovery only": "Kiểm tra kênh định kỳ: chỉ khôi phục"
   }
 }

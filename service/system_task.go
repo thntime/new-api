@@ -259,8 +259,10 @@ func runSystemTaskClaimPass(runnerID string) {
 
 // runSystemTaskScheduler creates a new task row for each enabled scheduled
 // handler whose interval has elapsed since its last run and that has no active
-// row. The task active_key unique index deduplicates concurrent creation while
-// the per-type lock guarantees only one runner executes the task.
+// row. A handler may provide a shared ActiveKey so independent schedule lanes
+// still enforce one active task globally. The task active_key unique index
+// deduplicates concurrent creation while the per-type lock guarantees only one
+// runner executes the task.
 func runSystemTaskScheduler() {
 	now := common.GetTimestamp()
 	handlers := registeredSystemTaskHandlers()
@@ -289,8 +291,14 @@ func runSystemTaskScheduler() {
 				continue // not due yet
 			}
 		}
-		if _, err := model.CreateSystemTask(scheduled.Type(), scheduled.NewPayload(), nil); err != nil {
-			activeTask, activeErr := model.GetActiveSystemTask(scheduled.Type())
+		activeKey := scheduled.Type()
+		if provider, ok := scheduled.(interface{ ActiveKey() string }); ok {
+			if key := provider.ActiveKey(); key != "" {
+				activeKey = key
+			}
+		}
+		if _, err := model.CreateSystemTaskWithActiveKey(scheduled.Type(), activeKey, scheduled.NewPayload(), nil); err != nil {
+			activeTask, activeErr := model.GetActiveSystemTask(activeKey)
 			if activeErr == nil && activeTask != nil {
 				continue
 			}

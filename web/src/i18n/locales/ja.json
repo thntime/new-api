@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "更新元：{{source}}",
     "Uploaded, but activation failed.": "アップロードは完了しましたが、有効化に失敗しました。",
     "Plugin routes": "プラグインルート",
-    "{{on}} of {{total}} on": "{{total}} 件中 {{on}} 件オン"
+    "{{on}} of {{total}} on": "{{total}} 件中 {{on}} 件オン",
+    "Add schedule": "プランを追加",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "各プランは独自の間隔で実行されます。チャネルテストは同時に 1 つのみ実行できます。",
+    "Add at least one schedule when scheduled channel tests are enabled": "定期チャネルテストを有効にするには、少なくとも 1 つのプランを追加してください",
+    "Each test mode can only be used once": "各テストモードは 1 回のみ使用できます",
+    "Interval must be at most 10080 minutes": "テスト間隔は 10080 分以下にしてください",
+    "Scheduled channel test: all channels": "定期チャネルテスト：すべてのチャネル",
+    "Scheduled channel test: auto-disable enabled": "定期チャネルテスト：自動無効が有効なチャネル",
+    "Scheduled channel test: recovery only": "定期チャネルテスト：復旧のみ"
   }
 }

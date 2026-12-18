@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "来自{{source}}",
     "Uploaded, but activation failed.": "新版已上传，激活失败。",
     "Plugin routes": "插件路由",
-    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}"
+    "{{on}} of {{total}} on": "已开启 {{on}}/{{total}}",
+    "Add schedule": "添加计划",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "每个计划按自己的间隔运行；同一时刻只执行一轮渠道测试。",
+    "Add at least one schedule when scheduled channel tests are enabled": "开启定期渠道测试时至少添加一个计划",
+    "Each test mode can only be used once": "每种测试模式只能添加一次",
+    "Interval must be at most 10080 minutes": "测试间隔不能超过 10080 分钟",
+    "Scheduled channel test: all channels": "定期渠道测试：全部渠道",
+    "Scheduled channel test: auto-disable enabled": "定期渠道测试：启用自动禁用的渠道",
+    "Scheduled channel test: recovery only": "定期渠道测试：仅恢复自动禁用渠道"
   }
 }

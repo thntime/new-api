@@ -89,3 +89,75 @@ func TestValidateChannelTestConcurrency(t *testing.T) {
 	assert.Error(t, ValidateChannelTestConcurrency("33"))
 	assert.Error(t, ValidateChannelTestConcurrency("1.5"))
 }
+
+func TestChannelTestScheduleValidation(t *testing.T) {
+	valid := `[{"mode":"scheduled_all","interval_minutes":720},{"mode":"passive_recovery","interval_minutes":60}]`
+	schedules, err := ParseChannelTestSchedules(valid)
+	require.NoError(t, err)
+	require.Equal(t, []ChannelTestSchedule{
+		{Mode: ChannelTestModeScheduledAll, IntervalMinutes: 720},
+		{Mode: ChannelTestModePassiveRecovery, IntervalMinutes: 60},
+	}, schedules)
+
+	for name, value := range map[string]string{
+		"duplicate mode": `[{"mode":"scheduled_all","interval_minutes":60},{"mode":"scheduled_all","interval_minutes":720}]`,
+		"unknown mode":   `[{"mode":"unknown","interval_minutes":60}]`,
+		"fractional":     `[{"mode":"scheduled_all","interval_minutes":1.5}]`,
+		"zero interval":  `[{"mode":"scheduled_all","interval_minutes":0}]`,
+		"too large":      `[{"mode":"scheduled_all","interval_minutes":10081}]`,
+		"null":           `null`,
+		"wrong type":     `{}`,
+		"empty string":   ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseChannelTestSchedules(value)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestChannelTestScheduleLegacyMigration(t *testing.T) {
+	orig := monitorSetting
+	t.Cleanup(func() { monitorSetting = orig })
+	t.Setenv("CHANNEL_TEST_ENABLED", "")
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "")
+
+	monitorSetting = MonitorSetting{
+		AutoTestChannelEnabled: true,
+		AutoTestChannelMinutes: 60,
+		ChannelTestMode:        ChannelTestModeAutoBanOnly,
+	}
+	got := GetMonitorSetting().EffectiveChannelTestSchedules()
+	require.Equal(t, []ChannelTestSchedule{{
+		Mode:            ChannelTestModeAutoBanOnly,
+		IntervalMinutes: 60,
+	}}, got)
+
+	monitorSetting = MonitorSetting{
+		AutoTestChannelEnabled: false,
+		AutoTestChannelMinutes: 60,
+		ChannelTestMode:        ChannelTestModePassiveRecovery,
+	}
+	require.Empty(t, GetMonitorSetting().EffectiveChannelTestSchedules())
+}
+
+func TestChannelTestScheduleEnvOverride(t *testing.T) {
+	orig := monitorSetting
+	t.Cleanup(func() { monitorSetting = orig })
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "5")
+	t.Setenv("CHANNEL_TEST_ENABLED", "false")
+	monitorSetting = MonitorSetting{
+		AutoTestChannelEnabled: true,
+		ChannelTestSchedules: []ChannelTestSchedule{{
+			Mode:            ChannelTestModeScheduledAll,
+			IntervalMinutes: 720,
+		}},
+	}
+
+	setting := GetMonitorSetting()
+	assert.False(t, setting.AutoTestChannelEnabled)
+	assert.Equal(t, []ChannelTestSchedule{{
+		Mode:            ChannelTestModeScheduledAll,
+		IntervalMinutes: 5,
+	}}, setting.EffectiveChannelTestSchedules())
+}

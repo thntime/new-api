@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -492,4 +494,144 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
+}
+
+func TestTestAllChannelsRejectsActiveScheduledLane(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
+
+	existing, err := model.CreateSystemTaskWithActiveKey(
+		model.SystemTaskTypeChannelTestPassiveRecovery,
+		model.SystemTaskTypeChannelTest,
+		channelTestTaskPayload{Mode: operation_setting.ChannelTestModePassiveRecovery},
+		nil,
+	)
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/test", nil)
+
+	TestAllChannels(ctx)
+
+	require.Equal(t, http.StatusConflict, recorder.Code)
+	require.Contains(t, recorder.Body.String(), existing.TaskID)
+	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
+}
+
+func TestChannelTestScheduleHandlersReadEffectivePlans(t *testing.T) {
+	setting := operation_setting.GetMonitorSetting()
+	saved := *setting
+	t.Cleanup(func() { *setting = saved })
+	t.Setenv("CHANNEL_TEST_ENABLED", "")
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "")
+	*setting = operation_setting.MonitorSetting{
+		AutoTestChannelEnabled: true,
+		ChannelTestSchedules: []operation_setting.ChannelTestSchedule{
+			{Mode: operation_setting.ChannelTestModeScheduledAll, IntervalMinutes: 720},
+			{Mode: operation_setting.ChannelTestModePassiveRecovery, IntervalMinutes: 60},
+		},
+	}
+
+	all := channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModeScheduledAll,
+		taskType: model.SystemTaskTypeChannelTestScheduledAll,
+	}
+	recovery := channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModePassiveRecovery,
+		taskType: model.SystemTaskTypeChannelTestPassiveRecovery,
+	}
+	autoBan := channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModeAutoBanOnly,
+		taskType: model.SystemTaskTypeChannelTestAutoBanOnly,
+	}
+
+	require.True(t, all.Enabled())
+	assert.Equal(t, 720*time.Minute, all.Interval())
+	assert.Equal(t, model.SystemTaskTypeChannelTest, all.ActiveKey())
+	assert.Equal(t, channelTestTaskPayload{Mode: operation_setting.ChannelTestModeScheduledAll}, all.NewPayload())
+
+	require.True(t, recovery.Enabled())
+	assert.Equal(t, 60*time.Minute, recovery.Interval())
+	assert.Equal(t, channelTestTaskPayload{Mode: operation_setting.ChannelTestModePassiveRecovery}, recovery.NewPayload())
+
+	assert.False(t, autoBan.Enabled())
+}
+
+func TestChannelTestScheduleModesCallFakeUpstreamOnlyForSelectedChannels(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	require.NoError(t, i18n.Init())
+	previousDisable := common.AutomaticDisableChannelEnabled
+	previousEnable := common.AutomaticEnableChannelEnabled
+	previousMemoryCache := common.MemoryCacheEnabled
+	common.AutomaticDisableChannelEnabled = false
+	common.AutomaticEnableChannelEnabled = false
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() {
+		common.AutomaticDisableChannelEnabled = previousDisable
+		common.AutomaticEnableChannelEnabled = previousEnable
+		common.MemoryCacheEnabled = previousMemoryCache
+	})
+
+	var enabledHits atomic.Int32
+	var disabledHits atomic.Int32
+	handler := func(hits *atomic.Int32) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		}
+	}
+	enabledServer := httptest.NewServer(handler(&enabledHits))
+	t.Cleanup(enabledServer.Close)
+	disabledServer := httptest.NewServer(handler(&disabledHits))
+	t.Cleanup(disabledServer.Close)
+	enabledBaseURL := enabledServer.URL
+	disabledBaseURL := disabledServer.URL
+
+	root := &model.User{
+		Id:       1,
+		Username: "root-test",
+		Role:     common.RoleRootUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+		Setting:  `{"accept_unset_model_ratio_model":true}`,
+	}
+	require.NoError(t, db.Create(root).Error)
+	autoBan := 1
+	enabled := &model.Channel{
+		Name:    "enabled",
+		Type:    constant.ChannelTypeOpenAI,
+		Key:     "sk-enabled",
+		Status:  common.ChannelStatusEnabled,
+		Models:  "gpt-4o-mini",
+		Group:   "default",
+		BaseURL: &enabledBaseURL,
+		AutoBan: &autoBan,
+	}
+	disabled := &model.Channel{
+		Name:    "auto-disabled",
+		Type:    constant.ChannelTypeOpenAI,
+		Key:     "sk-disabled",
+		Status:  common.ChannelStatusAutoDisabled,
+		Models:  "gpt-4o-mini",
+		Group:   "default",
+		BaseURL: &disabledBaseURL,
+		AutoBan: &autoBan,
+	}
+	require.NoError(t, db.Create(enabled).Error)
+	require.NoError(t, db.Create(disabled).Error)
+
+	summary, err := runChannelTestTask(context.Background(), operation_setting.ChannelTestModePassiveRecovery, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, channelTestSummary{Tested: 1, Succeeded: 1}, summary)
+	assert.Zero(t, enabledHits.Load())
+	assert.Equal(t, int32(1), disabledHits.Load())
+
+	summary, err = runChannelTestTask(context.Background(), operation_setting.ChannelTestModeScheduledAll, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, channelTestSummary{Tested: 2, Succeeded: 2}, summary)
+	assert.Equal(t, int32(1), enabledHits.Load())
+	assert.Equal(t, int32(2), disabledHits.Load())
 }

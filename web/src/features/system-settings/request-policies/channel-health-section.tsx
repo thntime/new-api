@@ -18,11 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMemo, useRef, useEffect } from 'react'
-import { useForm } from 'react-hook-form'
+import { useFieldArray, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -75,6 +76,8 @@ const channelTestModes = [
 ] as const
 type ChannelTestMode = (typeof channelTestModes)[number]
 const MAX_CHANNEL_TEST_CONCURRENCY = 32
+const MAX_CHANNEL_TEST_INTERVAL_MINUTES = 10080
+const DEFAULT_CHANNEL_TEST_INTERVAL_MINUTES = 60
 
 const createChannelHealthSchema = (
   t: (key: string, options?: Record<string, unknown>) => string
@@ -88,10 +91,6 @@ const createChannelHealthSchema = (
       AutomaticDisableStatusCodes: z.string(),
       monitor_setting: z.object({
         auto_test_channel_enabled: z.boolean(),
-        auto_test_channel_minutes: z.coerce
-          .number()
-          .int()
-          .min(1, t('Interval must be at least 1 minute')),
         channel_test_concurrency: z.coerce
           .number()
           .int(t('Enter a positive integer'))
@@ -100,7 +99,19 @@ const createChannelHealthSchema = (
             MAX_CHANNEL_TEST_CONCURRENCY,
             t('Channel test concurrency must be between 1 and 32')
           ),
-        channel_test_mode: z.enum(channelTestModes),
+        channel_test_schedules: z.array(
+          z.object({
+            mode: z.enum(channelTestModes),
+            interval_minutes: z.coerce
+              .number()
+              .int(t('Enter a positive integer'))
+              .min(1, t('Interval must be at least 1 minute'))
+              .max(
+                MAX_CHANNEL_TEST_INTERVAL_MINUTES,
+                t('Interval must be at most 10080 minutes')
+              ),
+          })
+        ),
       }),
     })
     .superRefine((values, ctx) => {
@@ -116,6 +127,31 @@ const createChannelHealthSchema = (
           }),
         })
       }
+
+      const monitorSetting = values.monitor_setting
+      if (
+        monitorSetting.auto_test_channel_enabled &&
+        monitorSetting.channel_test_schedules.length === 0
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['monitor_setting', 'channel_test_schedules'],
+          message: t(
+            'Add at least one schedule when scheduled channel tests are enabled'
+          ),
+        })
+      }
+      const seenModes = new Set<ChannelTestMode>()
+      monitorSetting.channel_test_schedules.forEach((schedule, index) => {
+        if (seenModes.has(schedule.mode)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['monitor_setting', 'channel_test_schedules', index, 'mode'],
+            message: t('Each test mode can only be used once'),
+          })
+        }
+        seenModes.add(schedule.mode)
+      })
     })
 
 type ChannelHealthSchema = ReturnType<typeof createChannelHealthSchema>
@@ -137,9 +173,8 @@ type NormalizedChannelHealthValues = {
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   'monitor_setting.auto_test_channel_enabled': boolean
-  'monitor_setting.auto_test_channel_minutes': number
   'monitor_setting.channel_test_concurrency': number
-  'monitor_setting.channel_test_mode': ChannelTestMode
+  'monitor_setting.channel_test_schedules': string
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -147,6 +182,104 @@ function normalizeChannelTestMode(value?: string): ChannelTestMode {
     return value
   }
   return 'scheduled_all'
+}
+
+type ChannelTestSchedule = {
+  mode: ChannelTestMode
+  interval_minutes: number
+}
+
+function isChannelTestMode(value: unknown): value is ChannelTestMode {
+  return (
+    typeof value === 'string' &&
+    (channelTestModes as readonly string[]).includes(value)
+  )
+}
+
+function parseChannelTestSchedules(value?: string): ChannelTestSchedule[] {
+  if (!value) return []
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!Array.isArray(parsed)) return []
+    const schedules: ChannelTestSchedule[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const raw = item as Record<string, unknown>
+      const mode = raw.mode
+      const interval = Number(raw.interval_minutes)
+      if (
+        !isChannelTestMode(mode) ||
+        !Number.isInteger(interval) ||
+        interval < 1 ||
+        interval > MAX_CHANNEL_TEST_INTERVAL_MINUTES
+      ) {
+        continue
+      }
+      schedules.push({ mode, interval_minutes: interval })
+    }
+    return schedules
+  } catch {
+    return []
+  }
+}
+
+function getEffectiveChannelTestSchedules(
+  defaults: ChannelHealthSectionProps['defaultValues']
+): ChannelTestSchedule[] {
+  const saved = parseChannelTestSchedules(
+    defaults['monitor_setting.channel_test_schedules']
+  )
+  if (saved.length > 0) return saved
+  if (!defaults['monitor_setting.auto_test_channel_enabled']) return []
+  const rawMinutes = Number(
+    defaults['monitor_setting.auto_test_channel_minutes']
+  )
+  let interval = Math.trunc(rawMinutes)
+  if (!Number.isFinite(rawMinutes) || rawMinutes <= 0) {
+    interval = 10
+  } else {
+    interval = Math.min(
+      Math.max(interval, 1),
+      MAX_CHANNEL_TEST_INTERVAL_MINUTES
+    )
+  }
+  return [
+    {
+      mode: normalizeChannelTestMode(
+        defaults['monitor_setting.channel_test_mode']
+      ),
+      interval_minutes: interval,
+    },
+  ]
+}
+
+function serializeChannelTestSchedules(schedules: ChannelTestSchedule[]) {
+  return JSON.stringify(
+    schedules.map((schedule) => ({
+      mode: schedule.mode,
+      interval_minutes: schedule.interval_minutes,
+    }))
+  )
+}
+
+function getChannelTestModeDescription(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  mode: ChannelTestMode
+) {
+  switch (mode) {
+    case 'auto_ban_only':
+      return t(
+        'Periodically checks only channels with auto-disable enabled, excluding manually disabled channels.'
+      )
+    case 'passive_recovery':
+      return t(
+        'Does not check healthy channels. It only rechecks auto-disabled channels and restores them after they recover.'
+      )
+    default:
+      return t(
+        'Periodically checks all channels except manually disabled ones to detect failures and recover channels automatically.'
+      )
+  }
 }
 
 const buildFormDefaults = (
@@ -162,13 +295,9 @@ const buildFormDefaults = (
   monitor_setting: {
     auto_test_channel_enabled:
       defaults['monitor_setting.auto_test_channel_enabled'],
-    auto_test_channel_minutes:
-      defaults['monitor_setting.auto_test_channel_minutes'],
     channel_test_concurrency:
       defaults['monitor_setting.channel_test_concurrency'],
-    channel_test_mode: normalizeChannelTestMode(
-      defaults['monitor_setting.channel_test_mode']
-    ),
+    channel_test_schedules: getEffectiveChannelTestSchedules(defaults),
   },
 })
 
@@ -186,12 +315,10 @@ const normalizeDefaults = (
   ).normalized,
   'monitor_setting.auto_test_channel_enabled':
     defaults['monitor_setting.auto_test_channel_enabled'],
-  'monitor_setting.auto_test_channel_minutes':
-    defaults['monitor_setting.auto_test_channel_minutes'],
   'monitor_setting.channel_test_concurrency':
     defaults['monitor_setting.channel_test_concurrency'],
-  'monitor_setting.channel_test_mode': normalizeChannelTestMode(
-    defaults['monitor_setting.channel_test_mode']
+  'monitor_setting.channel_test_schedules': serializeChannelTestSchedules(
+    getEffectiveChannelTestSchedules(defaults)
   ),
 })
 
@@ -209,11 +336,11 @@ const normalizeFormValues = (
   ).normalized,
   'monitor_setting.auto_test_channel_enabled':
     values.monitor_setting.auto_test_channel_enabled,
-  'monitor_setting.auto_test_channel_minutes':
-    values.monitor_setting.auto_test_channel_minutes,
   'monitor_setting.channel_test_concurrency':
     values.monitor_setting.channel_test_concurrency,
-  'monitor_setting.channel_test_mode': values.monitor_setting.channel_test_mode,
+  'monitor_setting.channel_test_schedules': serializeChannelTestSchedules(
+    values.monitor_setting.channel_test_schedules
+  ),
 })
 
 export function ChannelHealthSection({
@@ -245,25 +372,16 @@ export function ChannelHealthSection({
     baselineRef.current = normalizeDefaults(defaultValues)
   }, [defaultValues])
 
+  const { fields, append, remove } = useFieldArray({
+    control: form.control,
+    name: 'monitor_setting.channel_test_schedules',
+  })
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
-  const channelTestMode = form.watch('monitor_setting.channel_test_mode')
-  let channelTestModeDescription: string
-  switch (channelTestMode) {
-    case 'auto_ban_only':
-      channelTestModeDescription = t(
-        'Periodically checks only channels with auto-disable enabled, excluding manually disabled channels.'
-      )
-      break
-    case 'passive_recovery':
-      channelTestModeDescription = t(
-        'Does not check healthy channels. It only rechecks auto-disabled channels and restores them after they recover.'
-      )
-      break
-    default:
-      channelTestModeDescription = t(
-        'Periodically checks all channels except manually disabled ones to detect failures and recover channels automatically.'
-      )
-  }
+  const channelTestSchedules =
+    form.watch('monitor_setting.channel_test_schedules') ?? []
+  const nextAvailableChannelTestMode = channelTestModes.find(
+    (mode) => !channelTestSchedules.some((schedule) => schedule.mode === mode)
+  )
   const autoDisableParsed = useMemo(
     () => parseHttpStatusCodeRules(autoDisableStatusCodes),
     [autoDisableStatusCodes]
@@ -351,88 +469,142 @@ export function ChannelHealthSection({
                 <SettingsControlChildren
                   role='group'
                   aria-label={t('Scheduled test options')}
-                  className='grid gap-x-5 gap-y-4 lg:grid-cols-2'
+                  className='grid gap-4'
                 >
-                  <FormField
-                    control={form.control}
-                    name='monitor_setting.channel_test_mode'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Channel test mode')}</FormLabel>
-                        <Select
-                          items={[
-                            {
-                              value: 'scheduled_all',
-                              label: t('Actively check all channels'),
-                            },
-                            {
-                              value: 'auto_ban_only',
-                              label: t(
-                                'Actively check auto-disable-enabled channels'
-                              ),
-                            },
-                            {
-                              value: 'passive_recovery',
-                              label: t('Check channels awaiting recovery only'),
-                            },
-                          ]}
-                          value={field.value}
-                          onValueChange={field.onChange}
-                        >
-                          <FormControl>
-                            <SelectTrigger className='w-full'>
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent alignItemWithTrigger={false}>
-                            <SelectGroup>
-                              <SelectItem value='scheduled_all'>
-                                {t('Actively check all channels')}
-                              </SelectItem>
-                              <SelectItem value='auto_ban_only'>
-                                {t(
-                                  'Actively check auto-disable-enabled channels'
-                                )}
-                              </SelectItem>
-                              <SelectItem value='passive_recovery'>
-                                {t('Check channels awaiting recovery only')}
-                              </SelectItem>
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                        <FormDescription>
-                          {channelTestModeDescription}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  <div className='flex flex-wrap items-start justify-between gap-3'>
+                    <p className='text-muted-foreground max-w-2xl text-sm'>
+                      {t(
+                        'Each plan runs on its own interval. Only one channel test can run at a time.'
+                      )}
+                    </p>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      disabled={!nextAvailableChannelTestMode}
+                      onClick={() => {
+                        if (!nextAvailableChannelTestMode) return
+                        append({
+                          mode: nextAvailableChannelTestMode,
+                          interval_minutes:
+                            DEFAULT_CHANNEL_TEST_INTERVAL_MINUTES,
+                        })
+                      }}
+                    >
+                      {t('Add schedule')}
+                    </Button>
+                  </div>
+                  {form.formState.errors.monitor_setting?.channel_test_schedules
+                    ?.message ? (
+                    <p role='alert' className='text-destructive text-sm'>
+                      {
+                        form.formState.errors.monitor_setting
+                          .channel_test_schedules.message
+                      }
+                    </p>
+                  ) : null}
+                  {fields.map((field, index) => (
+                    <div
+                      key={field.id}
+                      role='group'
+                      aria-label={`${t('Scheduled test options')} ${index + 1}`}
+                      className='rounded-lg border p-4'
+                    >
+                      <div className='grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-start'>
+                        <FormField
+                          control={form.control}
+                          name={`monitor_setting.channel_test_schedules.${index}.mode`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Channel test mode')}</FormLabel>
+                              <Select
+                                items={[
+                                  {
+                                    value: 'scheduled_all',
+                                    label: t('Actively check all channels'),
+                                  },
+                                  {
+                                    value: 'auto_ban_only',
+                                    label: t(
+                                      'Actively check auto-disable-enabled channels'
+                                    ),
+                                  },
+                                  {
+                                    value: 'passive_recovery',
+                                    label: t(
+                                      'Check channels awaiting recovery only'
+                                    ),
+                                  },
+                                ]}
+                                value={field.value}
+                                onValueChange={field.onChange}
+                              >
+                                <FormControl>
+                                  <SelectTrigger className='w-full'>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent alignItemWithTrigger={false}>
+                                  <SelectGroup>
+                                    <SelectItem value='scheduled_all'>
+                                      {t('Actively check all channels')}
+                                    </SelectItem>
+                                    <SelectItem value='auto_ban_only'>
+                                      {t(
+                                        'Actively check auto-disable-enabled channels'
+                                      )}
+                                    </SelectItem>
+                                    <SelectItem value='passive_recovery'>
+                                      {t(
+                                        'Check channels awaiting recovery only'
+                                      )}
+                                    </SelectItem>
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                              <FormDescription>
+                                {getChannelTestModeDescription(t, field.value)}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                  <FormField
-                    control={form.control}
-                    name='monitor_setting.auto_test_channel_minutes'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Test interval (minutes)')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            type='number'
-                            min={1}
-                            step={1}
-                            {...safeNumberFieldProps(field)}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {channelTestMode === 'passive_recovery'
-                            ? t(
-                                'How frequently the system checks auto-disabled channels for recovery'
-                              )
-                            : t('Time between scheduled channel checks')}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                        <FormField
+                          control={form.control}
+                          name={`monitor_setting.channel_test_schedules.${index}.interval_minutes`}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Test interval (minutes)')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  type='number'
+                                  min={1}
+                                  max={MAX_CHANNEL_TEST_INTERVAL_MINUTES}
+                                  step={1}
+                                  {...safeNumberFieldProps(field)}
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='sm'
+                          className='justify-self-start lg:mt-7'
+                          aria-label={`${t('Remove')} ${index + 1}`}
+                          onClick={() => remove(index)}
+                        >
+                          {t('Remove')}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
                 </SettingsControlChildren>
               </SettingsControlGroup>
 

@@ -43,6 +43,61 @@ func TestRequestPolicyAcceptsDescentSessionMode(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestRequestPolicyChannelTestSchedulesValidation(t *testing.T) {
+	valid := `[{"mode":"scheduled_all","interval_minutes":720},{"mode":"passive_recovery","interval_minutes":60}]`
+	snapshot, err := BuildRequestPolicy(map[string]string{
+		"monitor_setting.auto_test_channel_enabled":     "true",
+		operation_setting.ChannelTestSchedulesOptionKey: valid,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, valid, snapshot.Options[operation_setting.ChannelTestSchedulesOptionKey])
+
+	for name, value := range map[string]string{
+		"duplicate mode": `[{"mode":"scheduled_all","interval_minutes":60},{"mode":"scheduled_all","interval_minutes":720}]`,
+		"unknown mode":   `[{"mode":"unknown","interval_minutes":60}]`,
+		"fractional":     `[{"mode":"scheduled_all","interval_minutes":1.5}]`,
+		"too small":      `[{"mode":"scheduled_all","interval_minutes":0}]`,
+		"too large":      `[{"mode":"scheduled_all","interval_minutes":10081}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := BuildRequestPolicy(map[string]string{
+				"monitor_setting.auto_test_channel_enabled":     "true",
+				operation_setting.ChannelTestSchedulesOptionKey: value,
+			})
+			require.Error(t, err)
+		})
+	}
+
+	_, err = BuildRequestPolicy(map[string]string{
+		"monitor_setting.auto_test_channel_enabled":     "true",
+		operation_setting.ChannelTestSchedulesOptionKey: `[]`,
+	})
+	require.Error(t, err)
+	_, err = BuildRequestPolicy(map[string]string{
+		"monitor_setting.auto_test_channel_enabled":     "false",
+		operation_setting.ChannelTestSchedulesOptionKey: `[]`,
+	})
+	require.NoError(t, err)
+}
+
+func TestRequestPolicyChannelTestSchedulesLegacyMigration(t *testing.T) {
+	snapshot, err := BuildRequestPolicy(map[string]string{
+		"monitor_setting.auto_test_channel_enabled": "true",
+		"monitor_setting.auto_test_channel_minutes": "60",
+		"monitor_setting.channel_test_mode":         "passive_recovery",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"mode":"passive_recovery","interval_minutes":60}]`, snapshot.Options[operation_setting.ChannelTestSchedulesOptionKey])
+
+	snapshot, err = BuildRequestPolicy(map[string]string{
+		"monitor_setting.auto_test_channel_enabled": "false",
+		"monitor_setting.auto_test_channel_minutes": "60",
+		"monitor_setting.channel_test_mode":         "passive_recovery",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `[]`, snapshot.Options[operation_setting.ChannelTestSchedulesOptionKey])
+}
+
 func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {

@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "Updates from {{source}}",
     "Uploaded, but activation failed.": "Uploaded, but activation failed.",
     "Plugin routes": "Plugin routes",
-    "{{on}} of {{total}} on": "{{on}} of {{total}} on"
+    "{{on}} of {{total}} on": "{{on}} of {{total}} on",
+    "Add schedule": "Add schedule",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "Each plan runs on its own interval. Only one channel test can run at a time.",
+    "Add at least one schedule when scheduled channel tests are enabled": "Add at least one schedule when scheduled channel tests are enabled",
+    "Each test mode can only be used once": "Each test mode can only be used once",
+    "Interval must be at most 10080 minutes": "Interval must be at most 10080 minutes",
+    "Scheduled channel test: all channels": "Scheduled channel test: all channels",
+    "Scheduled channel test: auto-disable enabled": "Scheduled channel test: auto-disable enabled",
+    "Scheduled channel test: recovery only": "Scheduled channel test: recovery only"
   }
 }

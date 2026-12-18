@@ -19,13 +19,16 @@ const (
 	SystemTaskStatusSucceeded SystemTaskStatus = "succeeded"
 	SystemTaskStatusFailed    SystemTaskStatus = "failed"
 
-	SystemTaskTypeLogCleanup     = "log_cleanup"
-	SystemTaskTypeChannelTest    = "channel_test"
-	SystemTaskTypeModelUpdate    = "model_update"
-	SystemTaskTypeMidjourneyPoll = "midjourney_poll"
-	SystemTaskTypeAsyncTaskPoll  = "async_task_poll"
-	SystemTaskTypeChannelBalance = "channel_balance"
-	SystemTaskTypeCleanup        = "system_task_cleanup"
+	SystemTaskTypeLogCleanup                 = "log_cleanup"
+	SystemTaskTypeChannelTest                = "channel_test"
+	SystemTaskTypeChannelTestScheduledAll    = "channel_test_scheduled_all"
+	SystemTaskTypeChannelTestAutoBanOnly     = "channel_test_auto_ban_only"
+	SystemTaskTypeChannelTestPassiveRecovery = "channel_test_passive_recovery"
+	SystemTaskTypeModelUpdate                = "model_update"
+	SystemTaskTypeMidjourneyPoll             = "midjourney_poll"
+	SystemTaskTypeAsyncTaskPoll              = "async_task_poll"
+	SystemTaskTypeChannelBalance             = "channel_balance"
+	SystemTaskTypeCleanup                    = "system_task_cleanup"
 
 	systemTaskCleanupBatchSize = 500
 )
@@ -100,6 +103,14 @@ func GenerateSystemTaskID() (string, error) {
 }
 
 func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, error) {
+	return CreateSystemTaskWithActiveKey(taskType, taskType, payload, state)
+}
+
+// CreateSystemTaskWithActiveKey creates a task whose active-key uniqueness is
+// scoped independently from its type. Channel-test schedule lanes use the same
+// active key so only one channel test can be pending or running at a time,
+// while each lane still keeps its own latest run for scheduling.
+func CreateSystemTaskWithActiveKey(taskType string, activeKey string, payload any, state any) (*SystemTask, error) {
 	taskID, err := GenerateSystemTaskID()
 	if err != nil {
 		return nil, err
@@ -117,7 +128,7 @@ func CreateSystemTask(taskType string, payload any, state any) (*SystemTask, err
 		TaskID:    taskID,
 		Type:      taskType,
 		Status:    SystemTaskStatusPending,
-		ActiveKey: &taskType,
+		ActiveKey: &activeKey,
 		Payload:   payloadText,
 		State:     stateText,
 	}
@@ -141,7 +152,7 @@ func GetSystemTaskByTaskID(taskID string) (*SystemTask, error) {
 
 func GetActiveSystemTask(taskType string) (*SystemTask, error) {
 	var task SystemTask
-	err := DB.Where("type = ? AND status IN ?", taskType, activeSystemTaskStatuses()).
+	err := DB.Where("(active_key = ? OR type = ?) AND status IN ?", taskType, taskType, activeSystemTaskStatuses()).
 		Order("id desc").
 		First(&task).Error
 	if err != nil {

@@ -8208,6 +8208,14 @@
     "Updates from {{source}}": "Источник обновлений — {{source}}",
     "Uploaded, but activation failed.": "Версия загружена, но активировать её не удалось.",
     "Plugin routes": "Маршруты плагина",
-    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}"
+    "{{on}} of {{total}} on": "Включено {{on}} из {{total}}",
+    "Add schedule": "Добавить план",
+    "Each plan runs on its own interval. Only one channel test can run at a time.": "Каждый план выполняется по своему интервалу. Одновременно может выполняться только одна проверка каналов.",
+    "Add at least one schedule when scheduled channel tests are enabled": "Добавьте хотя бы один план при включённых запланированных проверках каналов",
+    "Each test mode can only be used once": "Каждый режим проверки можно использовать только один раз",
+    "Interval must be at most 10080 minutes": "Интервал должен быть не более 10080 минут",
+    "Scheduled channel test: all channels": "Запланированная проверка каналов: все каналы",
+    "Scheduled channel test: auto-disable enabled": "Запланированная проверка каналов: с автоотключением",
+    "Scheduled channel test: recovery only": "Запланированная проверка каналов: только восстановление"
   }
 }

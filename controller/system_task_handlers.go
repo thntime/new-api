@@ -18,6 +18,18 @@ import (
 // as one task row. Call this before service.StartSystemTaskRunner.
 func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(channelTestHandler{})
+	service.RegisterSystemTaskHandler(channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModeScheduledAll,
+		taskType: model.SystemTaskTypeChannelTestScheduledAll,
+	})
+	service.RegisterSystemTaskHandler(channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModeAutoBanOnly,
+		taskType: model.SystemTaskTypeChannelTestAutoBanOnly,
+	})
+	service.RegisterSystemTaskHandler(channelTestScheduleHandler{
+		mode:     operation_setting.ChannelTestModePassiveRecovery,
+		taskType: model.SystemTaskTypeChannelTestPassiveRecovery,
+	})
 	service.RegisterSystemTaskHandler(channelBalanceHandler{})
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
 	service.RegisterSystemTaskHandler(midjourneyPollHandler{})
@@ -47,38 +59,26 @@ func (systemTaskCleanupHandler) Run(ctx context.Context, task *model.SystemTask,
 	finishSystemTaskHandler(task, runnerID, status, map[string]int64{"deleted_count": deleted}, err)
 }
 
-// channelTestHandler runs the scheduled "test all channels" job. Enablement and
-// cadence still come from the monitor settings; only the execution path moved
-// into the system task runner.
+// channelTestHandler executes the manual "test all channels" task. Scheduled
+// channel tests use one lane handler per mode below.
 type channelTestHandler struct{}
 
 func (channelTestHandler) Type() string { return model.SystemTaskTypeChannelTest }
 
-func (channelTestHandler) Enabled() bool {
-	return operation_setting.GetMonitorSetting().AutoTestChannelEnabled
-}
-
-func (channelTestHandler) Interval() time.Duration {
-	minutes := operation_setting.GetMonitorSetting().AutoTestChannelMinutes
-	if minutes <= 0 {
-		minutes = 10
-	}
-	return time.Duration(minutes * float64(time.Minute))
-}
-
-func (channelTestHandler) NewPayload() any { return nil }
-
-// channelTestTaskPayload controls one channel_test run. A nil/empty payload is a
-// scheduled run, which uses the configured monitor ChannelTestMode and does not
-// notify. A manual "test all channels" trigger sets Mode=scheduled_all and
-// Notify=true to reproduce the legacy manual behavior (test every channel and
-// notify root on completion).
+// channelTestTaskPayload controls one channel test run. A manual "test all
+// channels" trigger sets Mode=scheduled_all and Notify=true. A scheduled lane
+// sets its own mode and leaves Notify false. An empty mode on a legacy task row
+// falls back to the legacy monitor ChannelTestMode.
 type channelTestTaskPayload struct {
 	Mode   string `json:"mode,omitempty"`
 	Notify bool   `json:"notify,omitempty"`
 }
 
 func (channelTestHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	runChannelTestSystemTask(ctx, task, runnerID)
+}
+
+func runChannelTestSystemTask(ctx context.Context, task *model.SystemTask, runnerID string) {
 	payload := channelTestTaskPayload{}
 	if err := task.DecodePayload(&payload); err != nil {
 		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
@@ -90,6 +90,48 @@ func (channelTestHandler) Run(ctx context.Context, task *model.SystemTask, runne
 		return
 	}
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
+}
+
+// channelTestScheduleHandler runs one configured test mode. Its task type
+// carries the per-mode latest run timestamp, while ActiveKey shares the
+// channel_test lock with every other mode and manual runs.
+type channelTestScheduleHandler struct {
+	mode     string
+	taskType string
+}
+
+func (h channelTestScheduleHandler) Type() string { return h.taskType }
+
+func (channelTestScheduleHandler) ActiveKey() string { return model.SystemTaskTypeChannelTest }
+
+func (h channelTestScheduleHandler) Enabled() bool {
+	setting := operation_setting.GetMonitorSetting()
+	if !setting.AutoTestChannelEnabled {
+		return false
+	}
+	for _, schedule := range setting.EffectiveChannelTestSchedules() {
+		if schedule.Mode == h.mode {
+			return true
+		}
+	}
+	return false
+}
+
+func (h channelTestScheduleHandler) Interval() time.Duration {
+	for _, schedule := range operation_setting.GetMonitorSetting().EffectiveChannelTestSchedules() {
+		if schedule.Mode == h.mode && schedule.IntervalMinutes > 0 {
+			return time.Duration(schedule.IntervalMinutes) * time.Minute
+		}
+	}
+	return time.Minute
+}
+
+func (h channelTestScheduleHandler) NewPayload() any {
+	return channelTestTaskPayload{Mode: h.mode}
+}
+
+func (h channelTestScheduleHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	runChannelTestSystemTask(ctx, task, runnerID)
 }
 
 // channelBalanceHandler runs an update of all balances, queued by an

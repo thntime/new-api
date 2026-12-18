@@ -18,10 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { ChannelHealthSection } from '../channel-health-section'
-import { defaultRequestPolicySettings } from '../defaults'
+import { defaultRequestPolicySettings, type HealthSettings } from '../defaults'
 
 let client: QueryClient
 
@@ -36,10 +37,10 @@ afterEach(() => {
   client.clear()
 })
 
-function show() {
+function show(defaultValues: HealthSettings = defaultRequestPolicySettings) {
   render(
     <QueryClientProvider client={client}>
-      <ChannelHealthSection defaultValues={defaultRequestPolicySettings} />
+      <ChannelHealthSection defaultValues={defaultValues} />
     </QueryClientProvider>
   )
 }
@@ -49,23 +50,106 @@ function formItemOf(control: HTMLElement) {
 }
 
 describe('channel health layout', () => {
-  it('nests only the test mode and interval under the scheduled channel tests switch', () => {
+  it('starts with an empty plan list and an add control', () => {
     show()
     const options = screen.getByRole('group', {
       name: 'Scheduled test options',
     })
-    expect(within(options).getByRole('combobox')).toBeVisible()
+    expect(within(options).queryByRole('combobox')).not.toBeInTheDocument()
     expect(
-      within(options).getByRole('spinbutton', {
-        name: 'Test interval (minutes)',
-      })
+      within(options).getByRole('button', { name: 'Add schedule' })
     ).toBeVisible()
     expect(
-      within(options).queryByRole('spinbutton', {
-        name: 'Channel test concurrency',
-      })
+      screen.queryByRole('group', { name: /^Scheduled test options \d+$/ })
     ).not.toBeInTheDocument()
-    expect(within(options).queryByRole('switch')).not.toBeInTheDocument()
+  })
+
+  it('shows the legacy single mode as one schedule row', () => {
+    show({
+      ...defaultRequestPolicySettings,
+      'monitor_setting.auto_test_channel_enabled': true,
+      'monitor_setting.channel_test_mode': 'passive_recovery',
+      'monitor_setting.auto_test_channel_minutes': 60,
+    })
+    const row = screen.getByRole('group', {
+      name: 'Scheduled test options 1',
+    })
+    expect(within(row).getByRole('combobox')).toHaveTextContent(
+      'Check channels awaiting recovery only'
+    )
+    expect(
+      within(row).getByRole('spinbutton', { name: 'Test interval (minutes)' })
+    ).toHaveValue(60)
+  })
+
+  it('does not migrate a legacy mode when the switch is off', () => {
+    show({
+      ...defaultRequestPolicySettings,
+      'monitor_setting.auto_test_channel_enabled': false,
+      'monitor_setting.channel_test_mode': 'passive_recovery',
+      'monitor_setting.auto_test_channel_minutes': 60,
+    })
+    expect(
+      screen.queryByRole('group', { name: /^Scheduled test options \d+$/ })
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows every saved schedule with its own mode and interval', () => {
+    show({
+      ...defaultRequestPolicySettings,
+      'monitor_setting.auto_test_channel_enabled': true,
+      'monitor_setting.channel_test_schedules': JSON.stringify([
+        { mode: 'scheduled_all', interval_minutes: 720 },
+        { mode: 'passive_recovery', interval_minutes: 60 },
+      ]),
+    })
+    const rows = screen.getAllByRole('group', {
+      name: /^Scheduled test options \d+$/,
+    })
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByRole('combobox')).toHaveTextContent(
+      'Actively check all channels'
+    )
+    expect(
+      within(rows[0]).getByRole('spinbutton', {
+        name: 'Test interval (minutes)',
+      })
+    ).toHaveValue(720)
+    expect(within(rows[1]).getByRole('combobox')).toHaveTextContent(
+      'Check channels awaiting recovery only'
+    )
+    expect(
+      within(rows[1]).getByRole('spinbutton', {
+        name: 'Test interval (minutes)',
+      })
+    ).toHaveValue(60)
+  })
+
+  it('adds a schedule with a fresh mode and removes it', async () => {
+    const user = userEvent.setup()
+    show()
+    const options = screen.getByRole('group', {
+      name: 'Scheduled test options',
+    })
+    const add = within(options).getByRole('button', { name: 'Add schedule' })
+
+    await user.click(add)
+    await user.click(add)
+    const rows = screen.getAllByRole('group', {
+      name: /^Scheduled test options \d+$/,
+    })
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByRole('combobox')).toHaveTextContent(
+      'Actively check all channels'
+    )
+    expect(within(rows[1]).getByRole('combobox')).toHaveTextContent(
+      'Actively check auto-disable-enabled channels'
+    )
+
+    await user.click(within(rows[1]).getByRole('button', { name: 'Remove 2' }))
+    expect(
+      screen.getAllByRole('group', { name: /^Scheduled test options \d+$/ })
+    ).toHaveLength(1)
   })
 
   it('marks every switch row as full width so it never shares a grid row with an input', () => {
