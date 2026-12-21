@@ -92,6 +92,9 @@ async function renderChannels() {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default', 'image'] } }
     }
+    if (url === '/api/option/') {
+      return { data: { success: true, data: [] } }
+    }
     return {
       data: {
         success: true,
