@@ -60,20 +60,39 @@ func ShouldRetryRelayError(c *gin.Context, openaiErr *types.NewAPIError, retryTi
 	return DecideRelayRetry(c, openaiErr, retryTimes).Action == "retry"
 }
 
-func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
+func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) bool {
+	return processChannelError(c, channelError, err, relayInfo, false)
+}
+
+// ProcessChannelErrorAndWait is the synchronous variant used by channel
+// health checks when they need to know whether the channel was really disabled.
+func ProcessChannelErrorAndWait(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) bool {
+	return processChannelError(c, channelError, err, relayInfo, true)
+}
+
+func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, wait bool) bool {
 	if err == nil {
-		return
+		return false
 	}
 	upstreamURLs := common.UpstreamAddresses(c)
 	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.MaskSensitiveErrorWithStatusCode(upstreamURLs...))))
+	disabled := false
 	if ShouldDisableChannel(err) && channelError.AutoBan {
 		reason := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
-		gopool.Go(func() {
-			DisableChannel(channelError, reason)
-		})
+		if recordChannelFailure(channelError) {
+			if wait {
+				disabled = disableChannelAfterFailure(channelError, reason)
+			} else {
+				gopool.Go(func() {
+					disableChannelAfterFailure(channelError, reason)
+				})
+				disabled = true
+			}
+		}
 	}
 
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
+	return disabled
 }
 
 // RecordRelayErrorLog writes the error log of a failed relay request when

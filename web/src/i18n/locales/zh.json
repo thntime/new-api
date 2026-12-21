@@ -8216,6 +8216,12 @@
     "Interval must be at most 10080 minutes": "测试间隔不能超过 10080 分钟",
     "Scheduled channel test: all channels": "定期渠道测试：全部渠道",
     "Scheduled channel test: auto-disable enabled": "定期渠道测试：启用自动禁用的渠道",
-    "Scheduled channel test: recovery only": "定期渠道测试：仅恢复自动禁用渠道"
+    "Scheduled channel test: recovery only": "定期渠道测试：仅恢复自动禁用渠道",
+    "Failure window (minutes)": "失败统计窗口（分钟）",
+    "Consecutive failures to disable": "连续失败次数",
+    "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.": "只有该滚动窗口内符合条件的失败才计入自动禁用；任何一次成功请求都会清零计数。",
+    "The number of qualifying failures needed within the window before auto-disable.": "在自动禁用前，窗口内需要达到的符合条件失败次数。",
+    "Window must be between 1 and 1440 minutes": "统计窗口必须为 1 到 1440 分钟",
+    "Failure count must be between 1 and 1000": "连续失败次数必须为 1 到 1000"
   }
 }

@@ -1,13 +1,16 @@
 # 进度
 
-- 理解目标：先合并上游 014325359，再做多套渠道测试计划与 SenseNova 登录修复。
-- 顺序：任务 0 基线已核对 → 任务 1 合上游 → 任务 2 多计划 → 任务 3 SenseNova → 总验收。
-- 最大风险：system task 按 type 单例，需要独立调度槽与共享 channel_test 活动键；上游 9 个冲突要保本地功能。
-- 任务 1 已完成：合并 014325359，9 个冲突已解；locale 并集 8209 键，i18n missing/extras 为 0。
-- 合并后修复：上游带入的 group-filter.test.tsx fixture 缺 is_fallback（配合本地类型），已补；类型检查通过。
-- 任务 2 已完成并提交 eddb72191：新增 channel_test_schedules 列表、三模式独立调度槽、共享 channel_test 活动键与计划列表 UI；旧单模式兼容。
-- 任务 2 验证：后端定向测试、前端 37 项（其中渠道健康 7、设置 30）与类型检查通过；含假上游实际请求和共享键串行测试。
-- 任务 3 已完成并提交 ad98bee18：SenseNova 登录改为 username/password/challenge/is_encrypt:false，移除旧字段；400 按 details[].reason 区分密码错误、参数错误与验证码。
-- 反向验证：把计划间隔改错后 controller 单测红；恢复旧登录字段后 SenseNova 单测红；还原后均绿。
-- 总验收：四包定向 Go 测试 ok；前端 59 项通过；类型检查通过；i18n missing/extras 全为 0。全量 controller 包尝试因 Windows SQLite 临时文件锁清理失败并超时，未作为验收依据。
-- 无受阻项。
+- 理解目标：渠道自动禁用改为在可配置分钟窗口内连续失败达到次数才触发，保留 N=1 的旧行为。
+- 顺序：任务 0 基线已核对 → 任务 1 设置与界面 → 任务 2 计数与触发 → 任务 3 验收与反向验证。
+- 最大风险：计数必须在异步禁用前同步原子定案；多 Key 要按 Key 分开；定时测试不能虚报 Disabled。
+- 任务 0：Go 1.26.12、Bun 1.3.14；基线 Go 13+3+1 项、前端 7+30 项通过，目标四文件 oxlint 0。
+- 已知环境：bun run typecheck 的 check 脚本不存在；全量 lint 已有 155 errors/65 warnings；不纳入本次门禁。
+- 旧 PROGRESS 内容可从 HEAD:PROGRESS.md 取回，现已替换为本任务记录。
+- 任务 1 已完成：快照字段/默认值/1–1440 与 1–1000 校验、两条 Option 默认值；前端两个数字框、七语言键与回归测试。
+- 任务 2 已完成：进程内按渠道/Key 保存窗口与 pending，成功/完成禁用后清零，渠道测试同步拿实际结果。
+- 新增测试已过：model 设置校验+持久化、service 窗口/成功/越界/多 Key/N=1/并发、controller 健康检查不虚报。
+- 前端验证：布局 8 项、设置 34 项通过；改动四文件 oxlint 0；临时 bunx tsc 对 app/node 配置类型检查通过。
+- 反向验证：临时把 `len(kept)+1 >= threshold` 改成少算一次，3 个窗口子例全红（2.0s 等待后失败）；还原后 3 项全绿。
+- 总验收：新增 8 个顶层用例/13 个子例全 PASS；任务 0 三包定向基线仍全 PASS；service/model 完整包测试通过。
+- 差异检查：仅白名单 22 个文件（含新增窗口实现）；gofmt、git diff --check、oxfmt --check、改动四文件 oxlint 0、临时 tsc app/node 通过。
+- 本地提交完成；未 push、未打 tag、未部署生产；无受阻项。

@@ -8216,6 +8216,12 @@
     "Interval must be at most 10080 minutes": "Interval must be at most 10080 minutes",
     "Scheduled channel test: all channels": "Scheduled channel test: all channels",
     "Scheduled channel test: auto-disable enabled": "Scheduled channel test: auto-disable enabled",
-    "Scheduled channel test: recovery only": "Scheduled channel test: recovery only"
+    "Scheduled channel test: recovery only": "Scheduled channel test: recovery only",
+    "Failure window (minutes)": "Failure window (minutes)",
+    "Consecutive failures to disable": "Consecutive failures to disable",
+    "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.": "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.",
+    "The number of qualifying failures needed within the window before auto-disable.": "The number of qualifying failures needed within the window before auto-disable.",
+    "Window must be between 1 and 1440 minutes": "Window must be between 1 and 1440 minutes",
+    "Failure count must be between 1 and 1000": "Failure count must be between 1 and 1000"
   }
 }

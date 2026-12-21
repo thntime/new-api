@@ -8216,6 +8216,12 @@
     "Interval must be at most 10080 minutes": "Интервал должен быть не более 10080 минут",
     "Scheduled channel test: all channels": "Запланированная проверка каналов: все каналы",
     "Scheduled channel test: auto-disable enabled": "Запланированная проверка каналов: с автоотключением",
-    "Scheduled channel test: recovery only": "Запланированная проверка каналов: только восстановление"
+    "Scheduled channel test: recovery only": "Запланированная проверка каналов: только восстановление",
+    "Failure window (minutes)": "Окно подсчёта ошибок (минуты)",
+    "Consecutive failures to disable": "Число последовательных ошибок до отключения",
+    "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.": "В автоматическое отключение засчитываются только подходящие ошибки за это скользящее окно. Любой успешный запрос сбрасывает счётчик.",
+    "The number of qualifying failures needed within the window before auto-disable.": "Сколько подходящих ошибок должно произойти за окно до автоматического отключения.",
+    "Window must be between 1 and 1440 minutes": "Окно должно быть от 1 до 1440 минут",
+    "Failure count must be between 1 and 1000": "Число ошибок должно быть от 1 до 1000"
   }
 }

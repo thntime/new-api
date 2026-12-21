@@ -138,7 +138,12 @@ func RecordPolicyFailure(c *gin.Context, channelID int, err *types.NewAPIError, 
 	}
 	state.AddEvent(event)
 	event.Decision, event.Health = decision, "unchanged"
-	if c.GetBool("auto_ban") && ShouldDisableChannel(err) {
+	if c.GetBool("auto_ban") && ShouldDisableChannel(err) &&
+		channelFailureWouldReachThreshold(
+			channelID,
+			common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
+			common.GetContextKeyString(c, constant.ContextKeyChannelKey),
+		) {
 		event.Health = "channel_disable_requested"
 		if common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey) {
 			event.Health = "key_disable_requested"
@@ -161,6 +166,13 @@ func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) 
 	channelID := 0
 	if c != nil {
 		channelID = c.GetInt("channel_id")
+		if state.Successful && channelID > 0 {
+			ResetChannelFailureWindow(
+				channelID,
+				common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
+				common.GetContextKeyString(c, constant.ContextKeyChannelKey),
+			)
+		}
 	}
 	state.AddEvent(PolicyEvent{ChannelID: channelID, Decision: decision})
 }

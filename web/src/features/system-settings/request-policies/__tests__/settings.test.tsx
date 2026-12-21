@@ -222,6 +222,20 @@ describe('request policy settings', () => {
       'monitor_setting.channel_test_concurrency',
       4,
     ],
+    [
+      'health',
+      'Failure window (minutes)',
+      '15',
+      'AutomaticDisableFailureWindowMinutes',
+      15,
+    ],
+    [
+      'health',
+      'Consecutive failures to disable',
+      '3',
+      'AutomaticDisableFailureCount',
+      3,
+    ],
   ])(
     'saving a changed %s field writes only that original option key',
     async (section, label, input, key, value) => {
@@ -240,6 +254,27 @@ describe('request policy settings', () => {
       )
     }
   )
+
+  it.each([
+    [
+      'Failure window (minutes)',
+      '1441',
+      'Window must be between 1 and 1440 minutes',
+    ],
+    [
+      'Consecutive failures to disable',
+      '0',
+      'Failure count must be between 1 and 1000',
+    ],
+  ])('rejects invalid %s before saving', async (label, input, message) => {
+    await renderPolicies('/system-settings/request-policies/health')
+    fireEvent.change(await screen.findByRole('spinbutton', { name: label }), {
+      target: { value: input },
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(screen.getByText(message)).toBeVisible())
+    expect(api.patch).not.toHaveBeenCalled()
+  })
 
   it('saves two channel test schedules with independent intervals', async () => {
     settings['monitor_setting.auto_test_channel_enabled'] = true

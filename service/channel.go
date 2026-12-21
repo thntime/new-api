@@ -27,13 +27,13 @@ func shouldCloseActiveWebSocketsAfterDisable(channelId int) (bool, *model.Channe
 }
 
 // disable & notify
-func DisableChannel(channelError types.ChannelError, reason string) {
+func DisableChannel(channelError types.ChannelError, reason string) bool {
 	common.SysLog(common.LogText("channel %q (#%d) failed, disabling it, reason: %s", channelError.ChannelName, channelError.ChannelId, common.LocalLogPreview(reason)))
 
 	// 检查是否启用自动禁用功能
 	if !channelError.AutoBan {
 		common.SysLog(common.LogText("channel %q (#%d) has automatic disabling turned off, skipping", channelError.ChannelName, channelError.ChannelId))
-		return
+		return false
 	}
 
 	success := model.UpdateChannelStatus(channelError.ChannelId, channelError.UsingKey, common.ChannelStatusAutoDisabled, reason)
@@ -50,6 +50,7 @@ func DisableChannel(channelError types.ChannelError, reason string) {
 			scheduledPlugins.disabled(channel, channelError.UsingKey, time.Now())
 		}
 	}
+	return success
 }
 
 func EnableChannel(channelId int, usingKey string, channelName string) {

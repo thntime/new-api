@@ -21,13 +21,15 @@ import (
 // settings API. It is rebuilt from the option map on every option write, so
 // the runtime globals updated by the same write never disagree with it.
 type RequestPolicySnapshot struct {
-	Affinity        operation_setting.ChannelAffinitySetting
-	RetryTimes      int
-	RetryCodes      []operation_setting.StatusCodeRange
-	DisableCodes    []operation_setting.StatusCodeRange
-	DisableKeywords []string
-	AutoDisable     bool
-	Options         map[string]string
+	Affinity                        operation_setting.ChannelAffinitySetting
+	RetryTimes                      int
+	RetryCodes                      []operation_setting.StatusCodeRange
+	DisableCodes                    []operation_setting.StatusCodeRange
+	DisableKeywords                 []string
+	AutoDisable                     bool
+	AutoDisableFailureWindowMinutes int
+	AutoDisableFailureCount         int
+	Options                         map[string]string
 }
 
 var requestPolicySnapshot atomic.Pointer[RequestPolicySnapshot]
@@ -54,6 +56,8 @@ func requestPolicyDefaultOptions() map[string]string {
 	defaults["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	defaults["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	defaults["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
+	defaults["AutomaticDisableFailureWindowMinutes"] = "10"
+	defaults["AutomaticDisableFailureCount"] = "1"
 	defaults["ChannelDisableThreshold"] = strconv.FormatFloat(common.ChannelDisableThreshold, 'f', -1, 64)
 	return defaults
 }
@@ -63,7 +67,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_schedules", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_schedules", "RetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords", "AutomaticDisableFailureWindowMinutes", "AutomaticDisableFailureCount":
 		return true
 	}
 	return false
@@ -127,6 +131,21 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	snapshot.AutoDisable, err = strconv.ParseBool(raw["AutomaticDisableChannelEnabled"])
 	if err != nil {
 		return nil, err
+	}
+	for _, field := range []struct {
+		key   string
+		min   int
+		max   int
+		value *int
+	}{
+		{key: "AutomaticDisableFailureWindowMinutes", min: 1, max: 1440, value: &snapshot.AutoDisableFailureWindowMinutes},
+		{key: "AutomaticDisableFailureCount", min: 1, max: 1000, value: &snapshot.AutoDisableFailureCount},
+	} {
+		parsed, err := strconv.Atoi(raw[field.key])
+		if err != nil || parsed < field.min || parsed > field.max {
+			return nil, fmt.Errorf("%s must be an integer between %d and %d", field.key, field.min, field.max)
+		}
+		*field.value = parsed
 	}
 	snapshot.RetryCodes, err = operation_setting.ParseHTTPStatusCodeRanges(raw["AutomaticRetryStatusCodes"])
 	if err != nil {

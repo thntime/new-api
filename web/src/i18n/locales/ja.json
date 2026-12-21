@@ -8216,6 +8216,12 @@
     "Interval must be at most 10080 minutes": "テスト間隔は 10080 分以下にしてください",
     "Scheduled channel test: all channels": "定期チャネルテスト：すべてのチャネル",
     "Scheduled channel test: auto-disable enabled": "定期チャネルテスト：自動無効が有効なチャネル",
-    "Scheduled channel test: recovery only": "定期チャネルテスト：復旧のみ"
+    "Scheduled channel test: recovery only": "定期チャネルテスト：復旧のみ",
+    "Failure window (minutes)": "失敗カウント期間（分）",
+    "Consecutive failures to disable": "連続失敗回数",
+    "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.": "このローリング期間内の対象失敗のみが自動無効化に数えられます。成功したリクエストはカウントをリセットします。",
+    "The number of qualifying failures needed within the window before auto-disable.": "自動無効化までに期間内で必要な対象失敗の回数です。",
+    "Window must be between 1 and 1440 minutes": "失敗カウント期間は 1～1440 分で入力してください",
+    "Failure count must be between 1 and 1000": "連続失敗回数は 1～1000 で入力してください"
   }
 }

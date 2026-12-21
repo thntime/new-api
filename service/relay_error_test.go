@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -361,4 +363,265 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 			assert.Equal(t, wantHealth, events[1].Health, "the logged health matches the disable decision")
 		})
 	}
+}
+
+func setupAutoDisableFailureWindowTest(t *testing.T) *gorm.DB {
+	t.Helper()
+	previousDB, previousType := model.DB, common.MainDatabaseType()
+	previousCache, previousRedis := common.MemoryCacheEnabled, common.RedisEnabled
+	previousAutoDisable, previousAutoEnable := common.AutomaticDisableChannelEnabled, common.AutomaticEnableChannelEnabled
+	previousErrorLog, previousNotifyLimit := constant.ErrorLogEnabled, constant.NotifyLimitCount
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Option{}, &model.SystemTask{}))
+	model.DB = database
+	common.OptionMapRWMutex.Lock()
+	previousOptions := maps.Clone(common.OptionMap)
+	common.OptionMap = maps.Clone(model.CurrentRequestPolicy().Options)
+	common.OptionMapRWMutex.Unlock()
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.MemoryCacheEnabled, common.RedisEnabled = false, false
+	common.AutomaticDisableChannelEnabled, common.AutomaticEnableChannelEnabled = true, false
+	constant.ErrorLogEnabled, constant.NotifyLimitCount = false, 10
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.SetMainDatabaseType(previousType)
+		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
+		common.AutomaticDisableChannelEnabled, common.AutomaticEnableChannelEnabled = previousAutoDisable, previousAutoEnable
+		constant.ErrorLogEnabled, constant.NotifyLimitCount = previousErrorLog, previousNotifyLimit
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+		require.NoError(t, sqlDB.Close())
+	})
+	return database
+}
+
+func setAutoDisableFailureWindowForTest(t *testing.T, minutes, count int) {
+	t.Helper()
+	previous := model.CurrentRequestPolicy().Options
+	previousMinutes, previousCount := previous["AutomaticDisableFailureWindowMinutes"], previous["AutomaticDisableFailureCount"]
+	require.NotEmpty(t, previousMinutes)
+	require.NotEmpty(t, previousCount)
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{
+		"AutomaticDisableFailureWindowMinutes": fmt.Sprintf("%d", minutes),
+		"AutomaticDisableFailureCount":         fmt.Sprintf("%d", count),
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{
+			"AutomaticDisableFailureWindowMinutes": previousMinutes,
+			"AutomaticDisableFailureCount":         previousCount,
+		}))
+	})
+}
+
+func useAutoDisableFailureWindowClock(t *testing.T, now *time.Time) {
+	t.Helper()
+	previous := channelFailureWindows
+	channelFailureWindows = newChannelFailureWindowStore(func() time.Time { return *now })
+	t.Cleanup(func() { channelFailureWindows = previous })
+}
+
+func insertAutoDisableFailureWindowChannel(t *testing.T, multiKey bool) *model.Channel {
+	t.Helper()
+	autoBan := 1
+	channel := &model.Channel{
+		Name: "failure-window", Type: constant.ChannelTypeOpenAI, Key: "fixture-key", Status: common.ChannelStatusEnabled,
+		Group: "default", Models: "test-model", AutoBan: &autoBan,
+	}
+	if multiKey {
+		channel.Key = "key-a\nkey-b"
+		channel.ChannelInfo = model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2, MultiKeyMode: constant.MultiKeyModePolling}
+	}
+	require.NoError(t, channel.Insert())
+	return channel
+}
+
+func autoDisableFailureWindowError(status int) *types.NewAPIError {
+	return types.NewOpenAIError(errors.New("upstream failure"), types.ErrorCodeBadResponseStatusCode, status)
+}
+
+func TestAutoDisableFailureWindowSlidesAndResets(t *testing.T) {
+	t.Run("sliding window keeps later failures", func(t *testing.T) {
+		setupAutoDisableFailureWindowTest(t)
+		setAutoDisableFailureWindowForTest(t, 10, 3)
+		now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		useAutoDisableFailureWindowClock(t, &now)
+		channel := insertAutoDisableFailureWindowChannel(t, false)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		channelError := types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, UsingKey: channel.Key}
+		failure := autoDisableFailureWindowError(http.StatusUnauthorized)
+
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(6 * time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(5 * time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil), "the oldest failure is out of window while the other two still count")
+		loaded, err := model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+		assert.Equal(t, common.ChannelStatusEnabled, loaded.Status)
+
+		now = now.Add(5 * time.Minute)
+		assert.True(t, ProcessChannelError(ctx, channelError, failure, nil), "the failure exactly at the window boundary counts")
+		require.Eventually(t, func() bool {
+			loaded, err := model.GetChannelById(channel.Id, true)
+			return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+		}, 2*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("success clears the streak", func(t *testing.T) {
+		setupAutoDisableFailureWindowTest(t)
+		setAutoDisableFailureWindowForTest(t, 10, 3)
+		now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		useAutoDisableFailureWindowClock(t, &now)
+		channel := insertAutoDisableFailureWindowChannel(t, false)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		channelError := types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, UsingKey: channel.Key}
+		failure := autoDisableFailureWindowError(http.StatusUnauthorized)
+
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		successCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		successCtx.Set("channel_id", channel.Id)
+		MarkRequestPolicySuccess(successCtx, nil)
+		now = now.Add(time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(time.Minute)
+		assert.True(t, ProcessChannelError(ctx, channelError, failure, nil))
+		require.Eventually(t, func() bool {
+			loaded, err := model.GetChannelById(channel.Id, true)
+			return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+		}, 2*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("non-matching error neither counts nor clears", func(t *testing.T) {
+		setupAutoDisableFailureWindowTest(t)
+		setAutoDisableFailureWindowForTest(t, 10, 3)
+		now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		useAutoDisableFailureWindowClock(t, &now)
+		channel := insertAutoDisableFailureWindowChannel(t, false)
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		channelError := types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, UsingKey: channel.Key}
+		failure := autoDisableFailureWindowError(http.StatusUnauthorized)
+		nonMatching := types.NewOpenAIError(errors.New("invalid request"), types.ErrorCodeInvalidRequest, http.StatusBadRequest)
+		require.False(t, ShouldDisableChannel(nonMatching))
+
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+		now = now.Add(time.Minute)
+		assert.False(t, ProcessChannelError(ctx, channelError, nonMatching, nil))
+		now = now.Add(time.Minute)
+		assert.True(t, ProcessChannelError(ctx, channelError, failure, nil))
+		require.Eventually(t, func() bool {
+			loaded, err := model.GetChannelById(channel.Id, true)
+			return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+		}, 2*time.Second, 10*time.Millisecond)
+	})
+}
+
+func TestAutoDisableFailureWindowIsolatesMultiKeys(t *testing.T) {
+	setupAutoDisableFailureWindowTest(t)
+	setAutoDisableFailureWindowForTest(t, 10, 3)
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	useAutoDisableFailureWindowClock(t, &now)
+	channel := insertAutoDisableFailureWindowChannel(t, true)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	failure := autoDisableFailureWindowError(http.StatusUnauthorized)
+	keyError := func(key string) types.ChannelError {
+		return types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, IsMultiKey: true, UsingKey: key}
+	}
+
+	for range 2 {
+		assert.False(t, ProcessChannelError(ctx, keyError("key-a"), failure, nil))
+	}
+	assert.True(t, ProcessChannelError(ctx, keyError("key-a"), failure, nil))
+	require.Eventually(t, func() bool {
+		loaded, err := model.GetChannelById(channel.Id, true)
+		return err == nil && loaded.Status == common.ChannelStatusEnabled && loaded.ChannelInfo.MultiKeyStatusList[0] == common.ChannelStatusAutoDisabled
+	}, 2*time.Second, 10*time.Millisecond)
+
+	for range 2 {
+		assert.False(t, ProcessChannelError(ctx, keyError("key-b"), failure, nil), "failures on another key must not reuse key-a's count")
+	}
+	assert.True(t, ProcessChannelError(ctx, keyError("key-b"), failure, nil))
+	require.Eventually(t, func() bool {
+		loaded, err := model.GetChannelById(channel.Id, true)
+		return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestAutoDisableFailureWindowDefaultImmediate(t *testing.T) {
+	setupAutoDisableFailureWindowTest(t)
+	setAutoDisableFailureWindowForTest(t, 10, 1)
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	useAutoDisableFailureWindowClock(t, &now)
+	channel := insertAutoDisableFailureWindowChannel(t, false)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	channelError := types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, UsingKey: channel.Key}
+	assert.True(t, ProcessChannelError(ctx, channelError, autoDisableFailureWindowError(http.StatusUnauthorized), nil))
+	require.Eventually(t, func() bool {
+		loaded, err := model.GetChannelById(channel.Id, true)
+		return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func TestAutoDisableFailureWindowConcurrentRecordDisablesOnce(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	store := newChannelFailureWindowStore(func() time.Time { return now })
+	key := channelFailureKey{channelID: 42}
+	assert.False(t, store.record(key, 10*time.Minute, 3))
+	assert.False(t, store.record(key, 10*time.Minute, 3))
+	results := make(chan bool, 32)
+	var workers sync.WaitGroup
+	for range 32 {
+		workers.Go(func() {
+			results <- store.record(key, 10*time.Minute, 3)
+		})
+	}
+	workers.Wait()
+	close(results)
+	triggered := 0
+	for result := range results {
+		if result {
+			triggered++
+		}
+	}
+	assert.Equal(t, 1, triggered, "a pending disable suppresses the rest of a concurrent burst")
+}
+
+func TestAutoDisableFailureWindowPolicyEventsWaitForThreshold(t *testing.T) {
+	setupAutoDisableFailureWindowTest(t)
+	setAutoDisableFailureWindowForTest(t, 10, 3)
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	useAutoDisableFailureWindowClock(t, &now)
+	channel := insertAutoDisableFailureWindowChannel(t, false)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Set("auto_ban", true)
+	ctx.Set("channel_id", channel.Id)
+	channelError := types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true, UsingKey: channel.Key}
+	failure := autoDisableFailureWindowError(http.StatusUnauthorized)
+	health := func() string {
+		events := RequestPolicy(ctx).Events()
+		return events[len(events)-1].Health
+	}
+
+	for range 2 {
+		RecordPolicyFailure(ctx, channel.Id, failure, DecideRelayRetry(ctx, failure, 0))
+		assert.Equal(t, "unchanged", health())
+		assert.False(t, ProcessChannelError(ctx, channelError, failure, nil))
+	}
+	RecordPolicyFailure(ctx, channel.Id, failure, DecideRelayRetry(ctx, failure, 0))
+	assert.Equal(t, "channel_disable_requested", health())
+	assert.True(t, ProcessChannelError(ctx, channelError, failure, nil))
+	require.Eventually(t, func() bool {
+		loaded, err := model.GetChannelById(channel.Id, true)
+		return err == nil && loaded.Status == common.ChannelStatusAutoDisabled
+	}, 2*time.Second, 10*time.Millisecond)
 }

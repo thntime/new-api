@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -634,4 +635,83 @@ func TestChannelTestScheduleModesCallFakeUpstreamOnlyForSelectedChannels(t *test
 	assert.Equal(t, channelTestSummary{Tested: 2, Succeeded: 2}, summary)
 	assert.Equal(t, int32(1), enabledHits.Load())
 	assert.Equal(t, int32(2), disabledHits.Load())
+}
+
+func TestAutoDisableFailureWindowChannelTestCountsOnlyRealDisables(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, i18n.Init())
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	previousMemoryCache := common.MemoryCacheEnabled
+	previousSnapshot := model.CurrentRequestPolicy()
+	common.OptionMapRWMutex.Lock()
+	previousOptions := maps.Clone(common.OptionMap)
+	common.OptionMap = maps.Clone(previousSnapshot.Options)
+	common.OptionMapRWMutex.Unlock()
+	common.AutomaticDisableChannelEnabled = true
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() {
+		common.AutomaticDisableChannelEnabled = previousAutoDisable
+		common.MemoryCacheEnabled = previousMemoryCache
+		require.NoError(t, model.UpdateRequestPolicyOptions(previousSnapshot.Options))
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{
+		"AutomaticDisableChannelEnabled":       "true",
+		"AutomaticDisableStatusCodes":          "401",
+		"AutomaticDisableKeywords":             "",
+		"AutomaticDisableFailureWindowMinutes": "10",
+		"AutomaticDisableFailureCount":         "3",
+	}))
+
+	var fail atomic.Bool
+	fail.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if fail.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid api key","type":"invalid_request_error"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+	}))
+	t.Cleanup(server.Close)
+	baseURL := server.URL
+	root := &model.User{
+		Id: 1, Username: "auto-disable-window-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled,
+		Group: "default", Setting: `{"accept_unset_model_ratio_model":true}`,
+	}
+	require.NoError(t, db.Create(root).Error)
+	autoBan := 1
+	channel := &model.Channel{
+		Name: "window-health-check", Type: constant.ChannelTypeOpenAI, Key: "sk-window", Status: common.ChannelStatusEnabled,
+		Models: "gpt-4o-mini", Group: "default", BaseURL: &baseURL, AutoBan: &autoBan,
+	}
+	require.NoError(t, db.Create(channel).Error)
+	threshold := time.Hour.Milliseconds()
+	check := func() channelTestSummary {
+		t.Helper()
+		return testChannelForHealthCheck(context.Background(), channel, root.Id, true, threshold)
+	}
+	status := func() int {
+		t.Helper()
+		loaded, err := model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+		return loaded.Status
+	}
+
+	for range 2 {
+		assert.Equal(t, channelTestSummary{Tested: 1, Failed: 1}, check(), "below-threshold failures must not be reported as disabled")
+		assert.Equal(t, common.ChannelStatusEnabled, status())
+	}
+	fail.Store(false)
+	assert.Equal(t, channelTestSummary{Tested: 1, Succeeded: 1}, check())
+	fail.Store(true)
+	for range 2 {
+		assert.Equal(t, channelTestSummary{Tested: 1, Failed: 1}, check(), "a successful channel test must clear the streak")
+		assert.Equal(t, common.ChannelStatusEnabled, status())
+	}
+	assert.Equal(t, channelTestSummary{Tested: 1, Failed: 1, Disabled: 1}, check())
+	assert.Equal(t, common.ChannelStatusAutoDisabled, status())
 }

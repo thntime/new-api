@@ -26,6 +26,8 @@ export type HealthSettings = {
   ChannelDisableThreshold: string
   AutomaticDisableChannelEnabled: boolean
   AutomaticEnableChannelEnabled: boolean
+  AutomaticDisableFailureWindowMinutes: number
+  AutomaticDisableFailureCount: number
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   'monitor_setting.auto_test_channel_enabled': boolean
@@ -48,6 +50,8 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   ChannelDisableThreshold: '',
   AutomaticDisableChannelEnabled: false,
   AutomaticEnableChannelEnabled: false,
+  AutomaticDisableFailureWindowMinutes: 10,
+  AutomaticDisableFailureCount: 1,
   AutomaticDisableKeywords: '',
   AutomaticDisableStatusCodes: '401',
   'monitor_setting.auto_test_channel_enabled': false,

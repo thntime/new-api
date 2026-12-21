@@ -178,8 +178,24 @@ describe('channel health layout', () => {
       }),
       screen.getByRole('textbox', { name: 'Auto-disable status codes' }),
       screen.getByRole('textbox', { name: 'Failure keywords' }),
+      screen.getByRole('spinbutton', { name: 'Failure window (minutes)' }),
+      screen.getByRole('spinbutton', {
+        name: 'Consecutive failures to disable',
+      }),
     ]) {
       expect(formItemOf(control)?.parentElement).toBe(grid)
     }
+  })
+
+  it('shows the failure window and consecutive failure count defaults', () => {
+    show()
+    expect(
+      screen.getByRole('spinbutton', { name: 'Failure window (minutes)' })
+    ).toHaveValue(10)
+    expect(
+      screen.getByRole('spinbutton', {
+        name: 'Consecutive failures to disable',
+      })
+    ).toHaveValue(1)
   })
 })

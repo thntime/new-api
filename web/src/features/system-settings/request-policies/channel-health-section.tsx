@@ -78,6 +78,8 @@ type ChannelTestMode = (typeof channelTestModes)[number]
 const MAX_CHANNEL_TEST_CONCURRENCY = 32
 const MAX_CHANNEL_TEST_INTERVAL_MINUTES = 10080
 const DEFAULT_CHANNEL_TEST_INTERVAL_MINUTES = 60
+const MAX_AUTO_DISABLE_FAILURE_WINDOW_MINUTES = 1440
+const MAX_AUTO_DISABLE_FAILURE_COUNT = 1000
 
 const createChannelHealthSchema = (
   t: (key: string, options?: Record<string, unknown>) => string
@@ -87,6 +89,22 @@ const createChannelHealthSchema = (
       ChannelDisableThreshold: numericString,
       AutomaticDisableChannelEnabled: z.boolean(),
       AutomaticEnableChannelEnabled: z.boolean(),
+      AutomaticDisableFailureWindowMinutes: z
+        .number()
+        .int(t('Enter a positive integer'))
+        .min(1, t('Window must be between 1 and 1440 minutes'))
+        .max(
+          MAX_AUTO_DISABLE_FAILURE_WINDOW_MINUTES,
+          t('Window must be between 1 and 1440 minutes')
+        ),
+      AutomaticDisableFailureCount: z
+        .number()
+        .int(t('Enter a positive integer'))
+        .min(1, t('Failure count must be between 1 and 1000'))
+        .max(
+          MAX_AUTO_DISABLE_FAILURE_COUNT,
+          t('Failure count must be between 1 and 1000')
+        ),
       AutomaticDisableKeywords: z.string(),
       AutomaticDisableStatusCodes: z.string(),
       monitor_setting: z.object({
@@ -170,6 +188,8 @@ type NormalizedChannelHealthValues = {
   ChannelDisableThreshold: string
   AutomaticDisableChannelEnabled: boolean
   AutomaticEnableChannelEnabled: boolean
+  AutomaticDisableFailureWindowMinutes: number
+  AutomaticDisableFailureCount: number
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   'monitor_setting.auto_test_channel_enabled': boolean
@@ -288,6 +308,9 @@ const buildFormDefaults = (
   ChannelDisableThreshold: defaults.ChannelDisableThreshold ?? '',
   AutomaticDisableChannelEnabled: defaults.AutomaticDisableChannelEnabled,
   AutomaticEnableChannelEnabled: defaults.AutomaticEnableChannelEnabled,
+  AutomaticDisableFailureWindowMinutes:
+    defaults.AutomaticDisableFailureWindowMinutes,
+  AutomaticDisableFailureCount: defaults.AutomaticDisableFailureCount,
   AutomaticDisableKeywords: normalizeLineEndings(
     defaults.AutomaticDisableKeywords ?? ''
   ),
@@ -307,6 +330,9 @@ const normalizeDefaults = (
   ChannelDisableThreshold: (defaults.ChannelDisableThreshold ?? '').trim(),
   AutomaticDisableChannelEnabled: defaults.AutomaticDisableChannelEnabled,
   AutomaticEnableChannelEnabled: defaults.AutomaticEnableChannelEnabled,
+  AutomaticDisableFailureWindowMinutes:
+    defaults.AutomaticDisableFailureWindowMinutes,
+  AutomaticDisableFailureCount: defaults.AutomaticDisableFailureCount,
   AutomaticDisableKeywords: normalizeLineEndings(
     defaults.AutomaticDisableKeywords ?? ''
   ),
@@ -328,6 +354,9 @@ const normalizeFormValues = (
   ChannelDisableThreshold: values.ChannelDisableThreshold.trim(),
   AutomaticDisableChannelEnabled: values.AutomaticDisableChannelEnabled,
   AutomaticEnableChannelEnabled: values.AutomaticEnableChannelEnabled,
+  AutomaticDisableFailureWindowMinutes:
+    values.AutomaticDisableFailureWindowMinutes,
+  AutomaticDisableFailureCount: values.AutomaticDisableFailureCount,
   AutomaticDisableKeywords: normalizeLineEndings(
     values.AutomaticDisableKeywords
   ),
@@ -706,6 +735,58 @@ export function ChannelHealthSection({
                     <FormDescription>
                       {t(
                         'Scheduled or bulk health checks can disable a channel when this duration is exceeded, if both global and channel auto-disable are enabled.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='AutomaticDisableFailureWindowMinutes'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Failure window (minutes)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={MAX_AUTO_DISABLE_FAILURE_WINDOW_MINUTES}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='AutomaticDisableFailureCount'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Consecutive failures to disable')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={MAX_AUTO_DISABLE_FAILURE_COUNT}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'The number of qualifying failures needed within the window before auto-disable.'
                       )}
                     </FormDescription>
                     <FormMessage />

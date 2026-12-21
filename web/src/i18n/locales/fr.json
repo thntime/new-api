@@ -8216,6 +8216,12 @@
     "Interval must be at most 10080 minutes": "L’intervalle doit être d’au plus 10080 minutes",
     "Scheduled channel test: all channels": "Test planifié des canaux : tous les canaux",
     "Scheduled channel test: auto-disable enabled": "Test planifié des canaux : désactivation automatique activée",
-    "Scheduled channel test: recovery only": "Test planifié des canaux : récupération uniquement"
+    "Scheduled channel test: recovery only": "Test planifié des canaux : récupération uniquement",
+    "Failure window (minutes)": "Fenêtre de comptage des échecs (minutes)",
+    "Consecutive failures to disable": "Nombre d’échecs consécutifs avant désactivation",
+    "Only qualifying failures within this rolling window count toward auto-disable. Any successful request resets the count.": "Seuls les échecs éligibles survenus dans cette fenêtre glissante comptent pour la désactivation automatique. Toute requête réussie réinitialise le compteur.",
+    "The number of qualifying failures needed within the window before auto-disable.": "Nombre d’échecs éligibles requis dans la fenêtre avant la désactivation automatique.",
+    "Window must be between 1 and 1440 minutes": "La fenêtre doit être comprise entre 1 et 1440 minutes",
+    "Failure count must be between 1 and 1000": "Le nombre d’échecs doit être compris entre 1 et 1000"
   }
 }

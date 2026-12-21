@@ -98,6 +98,102 @@ func TestRequestPolicyChannelTestSchedulesLegacyMigration(t *testing.T) {
 	assert.JSONEq(t, `[]`, snapshot.Options[operation_setting.ChannelTestSchedulesOptionKey])
 }
 
+func TestAutoDisableFailureWindowSettingsDefaultsAndValidation(t *testing.T) {
+	snapshot, err := BuildRequestPolicy(nil)
+	require.NoError(t, err)
+	assert.Equal(t, 10, snapshot.AutoDisableFailureWindowMinutes)
+	assert.Equal(t, 1, snapshot.AutoDisableFailureCount)
+
+	snapshot, err = BuildRequestPolicy(map[string]string{
+		"AutomaticDisableFailureWindowMinutes": "1440",
+		"AutomaticDisableFailureCount":         "1000",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1440, snapshot.AutoDisableFailureWindowMinutes)
+	assert.Equal(t, 1000, snapshot.AutoDisableFailureCount)
+
+	for name, value := range map[string]string{
+		"zero":      "0",
+		"negative":  "-1",
+		"fraction":  "1.5",
+		"text":      "many",
+		"too large": "1441",
+	} {
+		t.Run("window/"+name, func(t *testing.T) {
+			_, err := BuildRequestPolicy(map[string]string{"AutomaticDisableFailureWindowMinutes": value})
+			require.Error(t, err)
+		})
+	}
+	for name, value := range map[string]string{
+		"zero":      "0",
+		"negative":  "-1",
+		"fraction":  "1.5",
+		"text":      "many",
+		"too large": "1001",
+	} {
+		t.Run("count/"+name, func(t *testing.T) {
+			_, err := BuildRequestPolicy(map[string]string{"AutomaticDisableFailureCount": value})
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestAutoDisableFailureWindowSettingsPersist(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	previousDB, previousType, previousSnapshot := DB, common.MainDatabaseType(), CurrentRequestPolicy()
+	common.OptionMapRWMutex.Lock()
+	previousOptions := maps.Clone(common.OptionMap)
+	common.OptionMap = maps.Clone(previousSnapshot.Options)
+	common.OptionMapRWMutex.Unlock()
+	DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	initCol()
+	t.Cleanup(func() {
+		require.NoError(t, db.Migrator().DropTable(&Option{}))
+		for key, value := range previousSnapshot.Options {
+			require.NoError(t, updateOptionMap(key, value))
+		}
+		requestPolicySnapshot.Store(previousSnapshot)
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = previousOptions
+		common.OptionMapRWMutex.Unlock()
+		DB = previousDB
+		common.SetMainDatabaseType(previousType)
+		initCol()
+		require.NoError(t, sqlDB.Close())
+	})
+	require.NoError(t, db.AutoMigrate(&Option{}))
+
+	require.NoError(t, UpdateRequestPolicyOptions(map[string]string{
+		"AutomaticDisableFailureWindowMinutes": "15",
+		"AutomaticDisableFailureCount":         "3",
+	}))
+	assert.Equal(t, 15, CurrentRequestPolicy().AutoDisableFailureWindowMinutes)
+	assert.Equal(t, 3, CurrentRequestPolicy().AutoDisableFailureCount)
+	for key, want := range map[string]string{
+		"AutomaticDisableFailureWindowMinutes": "15",
+		"AutomaticDisableFailureCount":         "3",
+	} {
+		var option Option
+		require.NoError(t, db.Where(map[string]any{"key": key}).First(&option).Error)
+		assert.Equal(t, want, option.Value)
+	}
+
+	require.Error(t, UpdateRequestPolicyOptions(map[string]string{"AutomaticDisableFailureCount": "0"}))
+	assert.Equal(t, 3, CurrentRequestPolicy().AutoDisableFailureCount)
+	var option Option
+	require.NoError(t, db.Where(map[string]any{"key": "AutomaticDisableFailureCount"}).First(&option).Error)
+	assert.Equal(t, "3", option.Value)
+
+	require.NoError(t, LoadOptionsFromDatabase())
+	assert.Equal(t, 15, CurrentRequestPolicy().AutoDisableFailureWindowMinutes)
+	assert.Equal(t, 3, CurrentRequestPolicy().AutoDisableFailureCount)
+}
+
 func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
