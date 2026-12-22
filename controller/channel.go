@@ -1,20 +1,18 @@
 package controller
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	apidto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -24,7 +22,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
-	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -71,13 +68,7 @@ func parseStatusFilter(statusParam string) int {
 }
 
 func clearChannelInfo(channel *model.Channel) {
-	channel.OtherInfo = common.PublicErrorFieldsJSON(channel.OtherInfo)
-	channel.BalanceDetail = channel.GetBalanceDetail()
-	if channel.ChannelInfo.IsMultiKey {
-		channel.ChannelInfo.MultiKeyDisabledReason = nil
-		channel.ChannelInfo.MultiKeyDisabledTime = nil
-	}
-	channel.MaskSensitiveOtherSettings()
+	service.SanitizeChannelForResponse(channel)
 }
 
 func channelIDsFromChannels(channels []*model.Channel) []int {
@@ -562,214 +553,8 @@ func GetChannelKey(c *gin.Context) {
 	})
 }
 
-// maxTaskExtendPluginKeys bounds the plugins one New API channel can be
-// extended with; it comfortably covers every built-in and installed plugin.
-const maxTaskExtendPluginKeys = 32
-
-// normalizePluginConfig validates the plugin config in the channel's settings
-// and stores it as the schema reads it: declared properties only, defaults
-// left to the read. It keeps the plugin_routes entries that switch a relay
-// route of the plugin away from its default.
-func normalizePluginConfig(channel *model.Channel, plugin *jsplugin.LoadedPlugin) error {
-	otherSettings := channel.GetOtherSettings()
-	config, err := plugin.ValidateChannelConfig(otherSettings.PluginConfig)
-	if err != nil {
-		return common.NewMessage("Invalid plugin config: {{error}}", map[string]any{"error": err.Error()})
-	}
-	if plugin.Meta.ChannelConfig == nil || string(config) == "{}" {
-		config = nil
-	}
-	routes := plugin.Meta.NormalizeRouteToggles(otherSettings.PluginRoutes)
-	if !bytes.Equal(config, otherSettings.PluginConfig) || !maps.Equal(routes, otherSettings.PluginRoutes) {
-		otherSettings.PluginConfig = config
-		otherSettings.PluginRoutes = routes
-		channel.SetOtherSettings(otherSettings)
-	}
-	return nil
-}
-
-// channelCarriesTaskPlugin reports whether the channel runs a task plugin of its
-// own: the dedicated plugin channel (type 61), or a built-in channel type whose
-// settings bind one (CodeBuddy 93, Gemini Veo 92, …). A New API channel binds a
-// list of upstream plugins instead and keeps its own save rules. A request that
-// leaves the type out (0) does not name a type, so it is not judged here.
-func channelCarriesTaskPlugin(channel *model.Channel) bool {
-	if channel == nil {
-		return false
-	}
-	if channel.Type == constant.ChannelTypeTaskPlugin {
-		return true
-	}
-	return channel.Type != 0 &&
-		channel.Type != constant.ChannelTypeNewAPI &&
-		strings.TrimSpace(channel.GetSetting().TaskPluginKey) != ""
-}
-
-// validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
-	if channel == nil {
-		return fmt.Errorf("channel cannot be empty")
-	}
-
-	// 校验 channel settings
-	if err := channel.ValidateSettings(); err != nil {
-		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
-	}
-	if channelCarriesTaskPlugin(channel) {
-		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
-		if pluginKey == "" {
-			return fmt.Errorf("task plugin key is required")
-		}
-		if len(pluginKey) > 30 {
-			return fmt.Errorf("task plugin key must not exceed 30 characters")
-		}
-		plugin, ok := jsplugin.DefaultRegistry.Get(pluginKey)
-		if !ok {
-			return fmt.Errorf("task plugin %q is not registered", pluginKey)
-		}
-		if !plugin.Meta.HasTaskPart() && !plugin.Meta.HasProviderPart() {
-			return common.NewMessage("Plugin {{plugin}} only processes requests and cannot be a channel type", map[string]any{"plugin": pluginKey})
-		}
-		// 只有专用插件渠道（61）把插件默认 base URL 落到渠道上：自带插件的渠道类型
-		// （CodeBuddy 93、Gemini Veo 92 等）的 base URL 是它自己的上游地址。
-		if channel.Type == constant.ChannelTypeTaskPlugin && (channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "") {
-			// The plugin default is persisted onto the channel instead of being
-			// resolved per request, so the destination host stays an auditable
-			// channel property that only an administrator edit can change.
-			if plugin.Meta.BaseURL == "" {
-				return fmt.Errorf("base URL is required for task plugin channels")
-			}
-			defaultBaseURL := plugin.Meta.BaseURL
-			channel.BaseURL = &defaultBaseURL
-		}
-		if err := normalizePluginConfig(channel, plugin); err != nil {
-			return err
-		}
-	}
-
-	setting := channel.GetSetting()
-	if len(setting.RequestPlugins) > 0 {
-		saved := map[string]bool{}
-		for _, instance := range request_plugin_setting.GetInstances() {
-			saved[instance.ID] = true
-		}
-		bound := make(map[string]bool, len(setting.RequestPlugins))
-		for _, id := range setting.RequestPlugins {
-			if !saved[id] {
-				return common.NewMessage("Request plugin instance {{id}} does not exist", map[string]any{"id": id})
-			}
-			if bound[id] {
-				return common.NewMessage("Request plugin instance {{id}} is bound more than once", map[string]any{"id": id})
-			}
-			bound[id] = true
-		}
-	}
-	if channel.Type != constant.ChannelTypeNewAPI && len(setting.TaskExtendPluginKeys) > 0 {
-		return fmt.Errorf("task_extend_plugin_keys is only supported on New API channels")
-	}
-	if channel.Type == constant.ChannelTypeNewAPI {
-		if len(setting.TaskExtendPluginKeys) > maxTaskExtendPluginKeys {
-			return fmt.Errorf("task_extend_plugin_keys must not exceed %d plugins", maxTaskExtendPluginKeys)
-		}
-		// The single key stays valid on a New API channel, so both bindings are
-		// checked as one set.
-		keys := setting.TaskExtendPluginKeys
-		if setting.TaskPluginKey != "" {
-			keys = append([]string{setting.TaskPluginKey}, keys...)
-		}
-		bound := make(map[string]struct{}, len(keys))
-		for _, key := range keys {
-			if key == "" || key != strings.TrimSpace(key) {
-				return fmt.Errorf("task plugin key %q is invalid", key)
-			}
-			if len(key) > 30 {
-				return fmt.Errorf("task plugin key must not exceed 30 characters")
-			}
-			if _, duplicate := bound[key]; duplicate {
-				return fmt.Errorf("task plugin %q is bound more than once", key)
-			}
-			plugin, ok := jsplugin.DefaultRegistry.Get(key)
-			if !ok {
-				return fmt.Errorf("task plugin %q is not registered", key)
-			}
-			if !plugin.Meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI) {
-				return fmt.Errorf("task plugin %q does not support a New API upstream and cannot be bound to a New API channel", key)
-			}
-			bound[key] = struct{}{}
-		}
-	}
-
-	if channel.Type == constant.ChannelTypeNewAPI && strings.TrimSpace(channel.GetBaseURL()) == "" {
-		return fmt.Errorf("New API channel base URL cannot be empty")
-	}
-	if channel.Type == constant.ChannelTypeVLLM && strings.TrimSpace(channel.GetBaseURL()) == "" {
-		return fmt.Errorf("vLLM channel base URL cannot be empty")
-	}
-	if channel.Type == constant.ChannelTypeSGLang && strings.TrimSpace(channel.GetBaseURL()) == "" {
-		return fmt.Errorf("SGLang channel base URL cannot be empty")
-	}
-
-	// 如果是添加操作，检查 channel 和 key 是否为空
-	if isAdd {
-		// A channel of a plugin that logs in may start without a key.
-		if channel.Key == "" && !service.ChannelSupportsPluginLogin(channel) {
-			return fmt.Errorf("channel cannot be empty")
-		}
-		if err := service.CheckSubmittedPluginCredentials(channel.Type, channel.GetSetting().TaskPluginKey, channel.Key, ""); err != nil {
-			return err
-		}
-
-		// 检查模型名称长度是否超过 255
-		for _, m := range channel.GetModels() {
-			if len(m) > 255 {
-				return common.NewMessage("Model name is too long: {{model}}", map[string]any{"model": m})
-			}
-		}
-	}
-
-	// VertexAI 特殊校验
-	if channel.Type == constant.ChannelTypeVertexAi {
-		if channel.Other == "" {
-			return common.NewMessage("Deployment region cannot be empty")
-		}
-
-		regionMap, err := common.StrToMap(channel.Other)
-		if err != nil {
-			return common.NewMessage("Deployment region must be valid JSON, for example {{example}}", map[string]any{"example": `{"default": "us-central1", "region2": "us-east1"}`})
-		}
-
-		if regionMap["default"] == nil {
-			return common.NewMessage("Deployment region must include a default field")
-		}
-
-		switch channel.GetOtherSettings().VertexAPIVersion {
-		case "", "v1", "v1beta1":
-		default:
-			return common.NewMessage("Vertex AI API version must be v1 or v1beta1")
-		}
-	}
-
-	// Codex OAuth key validation (optional, only when JSON object is provided)
-	if channel.Type == constant.ChannelTypeCodex {
-		trimmedKey := strings.TrimSpace(channel.Key)
-		if isAdd || trimmedKey != "" {
-			if !strings.HasPrefix(trimmedKey, "{") {
-				return fmt.Errorf("Codex key must be a valid JSON object")
-			}
-			var keyMap map[string]any
-			if err := common.Unmarshal([]byte(trimmedKey), &keyMap); err != nil {
-				return fmt.Errorf("Codex key must be a valid JSON object")
-			}
-			if v, ok := keyMap["access_token"]; !ok || v == nil || strings.TrimSpace(fmt.Sprintf("%v", v)) == "" {
-				return fmt.Errorf("Codex key JSON must include access_token")
-			}
-			if v, ok := keyMap["account_id"]; !ok || v == nil || strings.TrimSpace(fmt.Sprintf("%v", v)) == "" {
-				return fmt.Errorf("Codex key JSON must include account_id")
-			}
-		}
-	}
-
-	return nil
+	return service.ValidateChannel(channel, isAdd)
 }
 
 func RefreshCodexChannelCredential(c *gin.Context) {
@@ -812,37 +597,7 @@ type AddChannelRequest struct {
 }
 
 func getVertexArrayKeys(keys string) ([]string, []int, error) {
-	if keys == "" {
-		return nil, nil, nil
-	}
-	var keyArray []any
-	err := common.Unmarshal([]byte(keys), &keyArray)
-	if err != nil {
-		return nil, nil, common.NewMessage("Batch-adding Vertex AI keys requires a JSON array, for example {{example}}. Check the input: {{error}}", map[string]any{"example": "[{key1}, {key2}...]", "error": err.Error()})
-	}
-	cleanKeys := make([]string, 0, len(keyArray))
-	inputIndices := make([]int, 0, len(keyArray))
-	for i, key := range keyArray {
-		var keyStr string
-		switch v := key.(type) {
-		case string:
-			keyStr = strings.TrimSpace(v)
-		default:
-			bytes, err := common.Marshal(v)
-			if err != nil {
-				return nil, nil, common.NewMessage("Failed to encode Vertex AI key JSON: {{error}}", map[string]any{"error": err.Error()})
-			}
-			keyStr = string(bytes)
-		}
-		if keyStr != "" {
-			cleanKeys = append(cleanKeys, keyStr)
-			inputIndices = append(inputIndices, i)
-		}
-	}
-	if len(cleanKeys) == 0 {
-		return nil, nil, common.NewMessage("Vertex AI keys for batch adding cannot be empty")
-	}
-	return cleanKeys, inputIndices, nil
+	return service.GetVertexArrayKeys(keys)
 }
 
 func AddChannel(c *gin.Context) {
@@ -1240,62 +995,14 @@ func DeleteChannelBatch(c *gin.Context) {
 	return
 }
 
-type PatchChannel struct {
-	model.Channel
-	MultiKeyMode *string `json:"multi_key_mode"`
-	KeyMode      *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
-}
+type PatchChannel = service.ChannelUpdatePatch
 
 type ChannelStatusRequest struct {
 	Status int `json:"status"`
 }
 
-// mergeSensitiveOtherSettings 合并普通渠道编辑请求（PUT）携带的 settings 与
-// DB 原值，防止前端误写敏感凭证字段。不再有由独立 PATCH 接口管理的字段——
-// 火山方舟 Coding Plan 的 AK/SK 与其它登录凭证类字段一致：
-//   - commandcode_cookie / sensenova_username /
-//     sensenova_password / volc_coding_plan_access_key_id /
-//     volc_coding_plan_secret_access_key 请求中为非空新明文时加密后写入；
-//     缺失/为空则保留 DB 原值（含历史明文，原样保留）。
 func mergeSensitiveOtherSettings(requestSettings, originSettings string) (string, error) {
-	merged := map[string]any{}
-	if requestSettings != "" {
-		if err := common.UnmarshalJsonStr(requestSettings, &merged); err != nil {
-			return "", err
-		}
-	}
-	origin := map[string]any{}
-	if originSettings != "" {
-		if err := common.UnmarshalJsonStr(originSettings, &origin); err != nil {
-			return "", err
-		}
-	}
-
-	// 会话 Cookie / 登录凭证 / OpenAPI AK-SK 类字段：新明文加密后写入，
-	// 缺失/为空保留 DB 原值。
-	for _, key := range []string{"commandcode_cookie", "sensenova_username", "sensenova_password", "volc_coding_plan_access_key_id", "volc_coding_plan_secret_access_key"} {
-		if raw, ok := merged[key]; ok {
-			if value, ok := raw.(string); ok && strings.TrimSpace(value) != "" {
-				encrypted, err := common.EncryptSecret(value)
-				if err != nil {
-					return "", err
-				}
-				merged[key] = encrypted
-			} else if value, ok := origin[key]; ok {
-				merged[key] = value
-			} else {
-				delete(merged, key)
-			}
-		} else if value, ok := origin[key]; ok {
-			merged[key] = value
-		}
-	}
-
-	encoded, err := common.Marshal(merged)
-	if err != nil {
-		return "", err
-	}
-	return string(encoded), nil
+	return service.MergeSensitiveOtherSettings(requestSettings, originSettings)
 }
 
 type ChannelStatusBatchRequest struct {
@@ -1304,13 +1011,13 @@ type ChannelStatusBatchRequest struct {
 }
 
 func UpdateChannel(c *gin.Context) {
-	channel := PatchChannel{}
 	rawBody, err := c.GetRawData()
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if err := common.Unmarshal(rawBody, &channel); err != nil {
+	request := &apidto.ChannelUpdateRequest{}
+	if err := common.Unmarshal(rawBody, request); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -1319,295 +1026,28 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if _, ok := requestData["status"]; ok {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
+	present := make(map[string]struct{}, len(requestData))
+	for field := range requestData {
+		present[field] = struct{}{}
 	}
-	clearChannelReadOnlyFields(&channel, requestData)
-
-	if channel.Type == constant.ChannelTypeTaskPlugin &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "task plugin channels require the task_plugin.bind permission",
-		})
-		return
-	}
-
-	baseURLFromPluginDefault := channel.Type == constant.ChannelTypeTaskPlugin &&
-		(channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "")
-	// 使用统一的校验函数
-	if err := validateChannel(&channel.Channel, false); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	// Preserve existing ChannelInfo to ensure multi-key channels keep correct state even if the client does not send ChannelInfo in the request.
-	originChannel, err := model.GetChannelById(channel.Id, true)
+	result, err := service.UpdateChannel(service.ChannelUpdateInput{
+		Request:       request,
+		PresentFields: present,
+		UserID:        c.GetInt("id"),
+		UserRole:      c.GetInt("role"),
+		Context:       c.Request.Context(),
+		Language:      i18n.StatedLang(c),
+	})
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	originProxy := originChannel.GetSetting().Proxy
-	proxyChanged := false
-	_, settingProvided := requestData["setting"]
-	if settingProvided {
-		newProxy, _ := service.NormalizeProxyURL(channel.GetSetting().Proxy)
-		normalizedOriginProxy, originProxyErr := service.NormalizeProxyURL(originProxy)
-		proxyChanged = originProxyErr != nil || normalizedOriginProxy != newProxy
-	}
-	// Changing which plugins a channel binds needs the bind permission on any
-	// channel type; resubmitting an unchanged New API binding list does not, so
-	// administrators without it can still edit the rest of a gateway channel.
-	if settingProvided &&
-		!slices.Equal(channel.GetSetting().TaskPluginBindings(), originChannel.GetSetting().TaskPluginBindings()) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.TaskPluginBind) {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "task plugin channels require the task_plugin.bind permission",
-		})
-		return
-	}
-
-	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
-	channel.ChannelInfo = originChannel.ChannelInfo
-
-	// Merge the fallback marker from the request on top of the stored object so
-	// the client can toggle it without dropping other channel_info keys. Only
-	// is_fallback is editable here; a pointer distinguishes "absent" from
-	// an explicit false.
-	if raw, ok := requestData["channel_info"]; ok {
-		var infoPatch struct {
-			IsFallback *bool `json:"is_fallback"`
-		}
-		encoded, marshalErr := common.Marshal(raw)
-		if marshalErr != nil {
-			common.ApiError(c, marshalErr)
-			return
-		}
-		if unmarshalErr := common.Unmarshal(encoded, &infoPatch); unmarshalErr != nil {
-			common.ApiError(c, unmarshalErr)
-			return
-		}
-		if infoPatch.IsFallback != nil {
-			channel.ChannelInfo.IsFallback = *infoPatch.IsFallback
-		}
-	}
-
-	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
-		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
-		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
-		return
-	}
-
-	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
-	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
-		channel.ChannelInfo.MultiKeyMode = constant.MultiKeyMode(*channel.MultiKeyMode)
-	}
-
-	// nextKey is the key the edit sets on a stored key: a submitted key replaces
-	// it, and an empty one keeps it.
-	nextKey := func(stored string) (string, error) { return channel.Key, nil }
-	// 处理多key模式下的密钥追加/覆盖逻辑
-	if channel.KeyMode != nil && *channel.KeyMode == "append" && channel.ChannelInfo.IsMultiKey {
-		// 追加模式：将新密钥添加到现有密钥列表
-		nextKey = func(stored string) (string, error) {
-			if stored == "" {
-				return channel.Key, nil
-			}
-			var newKeys []string
-			var existingKeys []string
-
-			// 解析现有密钥
-			if strings.HasPrefix(strings.TrimSpace(stored), "[") {
-				// JSON数组格式
-				var arr []json.RawMessage
-				if err := json.Unmarshal([]byte(strings.TrimSpace(stored)), &arr); err == nil {
-					existingKeys = make([]string, len(arr))
-					for i, v := range arr {
-						existingKeys[i] = string(v)
-					}
-				}
-			} else {
-				// 换行分隔格式
-				existingKeys = strings.Split(strings.Trim(stored, "\n"), "\n")
-			}
-
-			// 处理 Vertex AI 的特殊情况
-			if channel.Type == constant.ChannelTypeVertexAi && channel.GetOtherSettings().VertexKeyType != dto.VertexKeyTypeAPIKey {
-				// 尝试解析新密钥为JSON数组
-				if strings.HasPrefix(strings.TrimSpace(channel.Key), "[") {
-					array, _, err := getVertexArrayKeys(channel.Key)
-					if err != nil {
-						return "", common.NewMessage("Failed to parse appended keys: {{error}}", map[string]any{"error": err.Error()})
-					}
-					newKeys = array
-				} else {
-					// 单个JSON密钥
-					newKeys = []string{channel.Key}
-				}
-			} else {
-				// 普通渠道的处理
-				inputKeys := strings.SplitSeq(channel.Key, "\n")
-				for key := range inputKeys {
-					key = strings.TrimSpace(key)
-					if key != "" {
-						newKeys = append(newKeys, key)
-					}
-				}
-			}
-
-			seen := make(map[string]struct{}, len(existingKeys)+len(newKeys))
-			for _, key := range existingKeys {
-				normalized := strings.TrimSpace(key)
-				if normalized == "" {
-					continue
-				}
-				seen[normalized] = struct{}{}
-			}
-			dedupedNewKeys := make([]string, 0, len(newKeys))
-			for _, key := range newKeys {
-				normalized := strings.TrimSpace(key)
-				if normalized == "" {
-					continue
-				}
-				if _, ok := seen[normalized]; ok {
-					continue
-				}
-				seen[normalized] = struct{}{}
-				dedupedNewKeys = append(dedupedNewKeys, normalized)
-			}
-
-			allKeys := append(existingKeys, dedupedNewKeys...)
-			return strings.Join(allKeys, "\n"), nil
-		}
-	}
-	// 敏感 settings 字段合并：volc_coding_plan_* 由独立 PATCH 接口管理，普通 PUT
-	// 一律保留 DB 原值；commandcode_cookie / sensenova_username /
-	// sensenova_password 新明文加密后写入，缺失则保留原值。
-	if _, settingsProvided := requestData["settings"]; settingsProvided {
-		merged, err := mergeSensitiveOtherSettings(channel.OtherSettings, originChannel.OtherSettings)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		channel.OtherSettings = merged
-	}
-	requestedKey, err := nextKey(originChannel.Key)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	// An edit that leaves the key as it read it writes no key, so it cannot put
-	// back a credential a refresh replaced meanwhile.
-	keyChanged := requestedKey != "" && requestedKey != originChannel.Key
-	// A type or setting left out keeps the stored one.
-	keptKey, keptType, keptPluginKey := originChannel.Key, channel.Type, channel.GetSetting().TaskPluginKey
-	if keyChanged {
-		keptKey = requestedKey
-	}
-	if keptType == 0 {
-		keptType = originChannel.Type
-	}
-	if !settingProvided {
-		keptPluginKey = originChannel.GetSetting().TaskPluginKey
-	}
-	if err := service.CheckSubmittedPluginCredentials(keptType, keptPluginKey, keptKey, originChannel.Key); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	// validateChannel 校验请求里命名了类型的插件配置；没带类型但带了 settings 的
-	// 请求按保留下来的插件校验，自带插件的渠道类型（93、96 等）同样适用。
-	if channel.Type == 0 && channel.OtherSettings != "" &&
-		keptType != constant.ChannelTypeNewAPI && strings.TrimSpace(keptPluginKey) != "" {
-		if plugin, ok := jsplugin.DefaultRegistry.Get(strings.TrimSpace(keptPluginKey)); ok {
-			if err := normalizePluginConfig(&channel.Channel, plugin); err != nil {
-				common.ApiError(c, err)
-				return
-			}
-		}
-	}
-	if keyChanged && keptType == constant.ChannelTypeTaskPlugin {
-		checked := channel.Channel
-		checked.Type = keptType
-		checked.SetSetting(dto.ChannelSettings{TaskPluginKey: keptPluginKey})
-		if checked.OtherSettings == "" {
-			checked.OtherSettings = originChannel.OtherSettings
-		}
-		if checked.BaseURL == nil {
-			checked.BaseURL = originChannel.BaseURL
-		}
-		if err := checkPluginChannelKeys(c, &checked, keptKey, originChannel.Key); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	// A new key is made from the key stored when the channel's key lock is
-	// held, the lock a credential refresh also takes to write its result.
-	var keyBefore, keyAfter string
-	if keyChanged {
-		stored, err := model.UpdateChannelLocked(channel.Id, func(stored *model.Channel) error {
-			next, err := nextKey(stored.Key)
-			if err != nil {
-				return err
-			}
-			if err := service.CheckSubmittedPluginCredentials(keptType, keptPluginKey, next, stored.Key); err != nil {
-				return err
-			}
-			keyBefore, stored.Key = stored.Key, next
-			return nil
-		})
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		keyAfter = stored.Key
-	}
-	err = channel.Update()
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	model.InitChannelCache()
-	if proxyChanged {
-		service.InvalidateProxyClient(originProxy)
-	}
-	if keyChanged {
-		service.RevokeRemovedChannelCredentials(originChannel, keyBefore, keyAfter)
-	}
-	// 记录变更的字段名（语言无关的字段标识），密钥仅记录"已更换"绝不记录内容。
-	changedFields := make([]string, 0)
-	if channel.Models != originChannel.Models {
-		changedFields = append(changedFields, "models")
-	}
-	if channel.Group != originChannel.Group {
-		changedFields = append(changedFields, "group")
-	}
-	if channel.Type != originChannel.Type {
-		changedFields = append(changedFields, "type")
-	}
-	if !equalStringPtr(channel.BaseURL, originChannel.BaseURL) {
-		changedFields = append(changedFields, "base_url")
-	}
-	if keyChanged {
-		changedFields = append(changedFields, "key")
-	}
-	updateAudit := map[string]any{
-		"id":             channel.Id,
-		"name":           channel.Name,
-		"changed_fields": changedFields,
-	}
-	if baseURLFromPluginDefault {
-		updateAudit["base_url_source"] = "plugin_default"
-	}
-	recordManageAudit(c, "channel.update", updateAudit)
-	channel.Key = ""
-	clearChannelInfo(&channel.Channel)
+	recordManageAudit(c, "channel.update", result.AuditParams)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    channel,
+		"data":    result.Channel,
 	})
-	return
 }
 
 func UpdateChannelStatus(c *gin.Context) {
@@ -1676,17 +1116,6 @@ func BatchUpdateChannelStatus(c *gin.Context) {
 
 func isManageableChannelStatus(status int) bool {
 	return status == common.ChannelStatusEnabled || status == common.ChannelStatusManuallyDisabled
-}
-
-// equalStringPtr 比较两个 *string 是否相等（均为 nil 视为相等）。
-func equalStringPtr(a, b *string) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return *a == *b
 }
 
 type fetchModelsRequest struct {
@@ -1773,15 +1202,7 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 // on the key lines an administrator typed in: those of key that storedKey
 // does not hold.
 func checkPluginChannelKeys(c *gin.Context, channel *model.Channel, key, storedKey string) error {
-	if channel == nil || channel.Type != constant.ChannelTypeTaskPlugin {
-		return nil
-	}
-	plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
-	if !ok {
-		return nil
-	}
-	config := plugin.ChannelConfigFor(channel.GetOtherSettings().PluginConfig)
-	return service.CheckPluginKeys(c.Request.Context(), plugin, channel.GetBaseURL(), config, key, storedKey, i18n.StatedLang(c))
+	return service.CheckPluginChannelKeys(c.Request.Context(), i18n.StatedLang(c), channel, key, storedKey)
 }
 
 // applyTaskPluginModelPreview sets up an unsaved task plugin channel for a
