@@ -150,7 +150,6 @@ import {
 import {
   ADD_MODE_OPTIONS,
   CHANNEL_TYPE_CLINE,
-  CHANNEL_TYPE_CODEBUDDY,
   CHANNEL_TYPE_COMMANDCODE,
   CHANNEL_TYPE_SENSENOVA,
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
@@ -330,6 +329,7 @@ const MODEL_MAPPING_PREVIEW_FALLBACK: Array<{
 const ADVANCED_CUSTOM_ROUTE_TYPE_PREVIEW_LIMIT = 3
 const UPSTREAM_DETECTED_MODEL_PREVIEW_LIMIT = 8
 const SENSITIVE_FORM_FIELDS = [
+  'channel_id',
   'type',
   'base_url',
   'key',
@@ -1719,16 +1719,30 @@ export function ChannelMutateDrawer({
   )
 
   // Handle successful submission
-  const handleSuccess = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
-    if (channelId) {
-      queryClient.invalidateQueries({
-        queryKey: channelsQueryKeys.detail(channelId),
-      })
-    }
-    onOpenChange(false)
-    setOpen(null)
-  }, [channelId, queryClient, onOpenChange, setOpen])
+  const handleSuccess = useCallback(
+    (savedChannelId?: number) => {
+      queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      if (channelId) {
+        if (savedChannelId && savedChannelId !== channelId) {
+          queryClient.removeQueries({
+            queryKey: channelsQueryKeys.detail(channelId),
+          })
+        } else {
+          queryClient.invalidateQueries({
+            queryKey: channelsQueryKeys.detail(channelId),
+          })
+        }
+      }
+      if (savedChannelId && savedChannelId !== channelId) {
+        queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.detail(savedChannelId),
+        })
+      }
+      onOpenChange(false)
+      setOpen(null)
+    },
+    [channelId, queryClient, onOpenChange, setOpen]
+  )
 
   // Show missing models confirmation dialog
   const confirmMissingModelMappings = useCallback(
@@ -1828,6 +1842,15 @@ export function ChannelMutateDrawer({
     async (data: ChannelFormValues) => {
       if (isEditing && !channelData?.data) return
       if (!isEditing && (!providerTarget || !canEditSensitive)) return
+      if (isEditing && !data.channel_id?.trim()) {
+        form.setError('channel_id', {
+          type: 'manual',
+          message: ERROR_MESSAGES.REQUIRED_CHANNEL_ID,
+        })
+        setConfigurationSection('connection')
+        setPendingErrorFocus('channel_id')
+        return
+      }
       // Validate key is required when creating
       if (!isEditing && !pluginLogin && !data.key?.trim()) {
         form.setError('key', {
@@ -2999,6 +3022,28 @@ export function ChannelMutateDrawer({
               </FormItem>
             )}
           />
+          {isEditing && (
+            <FormField
+              control={form.control}
+              name='channel_id'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel required>{t('Channel ID')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={1}
+                      step={1}
+                      inputMode='numeric'
+                      disabled={sensitiveLocked}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          )}
         </div>
 
         {!isEditing && (
@@ -4980,69 +5025,6 @@ export function ChannelMutateDrawer({
                     </Select>
                     <FormDescription>
                       {t('Select the access mode for this Cline channel')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            )}
-
-            {/* Access mode for CodeBuddy (93): domestic, international,
-                CodeArts, Small Raccoon or Media. Like the Cline branch above,
-                the region marker is a settings field only; switching it must
-                not rewrite base_url. */}
-            {currentType === CHANNEL_TYPE_CODEBUDDY && (
-              <FormField
-                control={form.control}
-                name='codebuddy_region'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Access Mode')}</FormLabel>
-                    <Select
-                      disabled={sensitiveLocked}
-                      items={[
-                        { value: 'cn', label: t('Domestic') },
-                        { value: 'intl', label: t('International') },
-                        { value: 'codearts', label: t('CodeArts') },
-                        { value: 'raccoon', label: t('Small Raccoon') },
-                        { value: 'media', label: t('Media') },
-                      ]}
-                      onValueChange={(value) => {
-                        const region =
-                          value === 'cn' ||
-                          value === 'intl' ||
-                          value === 'codearts' ||
-                          value === 'raccoon' ||
-                          value === 'media'
-                            ? value
-                            : ''
-                        field.onChange(region)
-                      }}
-                      value={field.value ?? ''}
-                    >
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          <SelectItem value='cn'>{t('Domestic')}</SelectItem>
-                          <SelectItem value='intl'>
-                            {t('International')}
-                          </SelectItem>
-                          <SelectItem value='codearts'>
-                            {t('CodeArts')}
-                          </SelectItem>
-                          <SelectItem value='raccoon'>
-                            {t('Small Raccoon')}
-                          </SelectItem>
-                          <SelectItem value='media'>{t('Media')}</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <FormDescription>
-                      {t('Select the access mode for this CodeBuddy channel')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

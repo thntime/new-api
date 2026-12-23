@@ -42,7 +42,7 @@ type UseChannelMutateFormParams = {
   currentRow?: Channel | null
   isEditing: boolean
   isMultiKeyChannel: boolean
-  onSuccess: () => void
+  onSuccess: (channelId?: number) => void
 }
 
 const SENSITIVE_UPDATE_FIELDS = [
@@ -82,6 +82,7 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
           for (const field of SENSITIVE_UPDATE_FIELDS) {
             delete payload[field]
           }
+          delete payload.new_id
         }
         const payloadWithKeyMode =
           canEditSensitive &&
@@ -103,7 +104,10 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
         if (!response.success) {
           throw createServerError(response, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
-        return { messageKey: SUCCESS_MESSAGES.UPDATED }
+        return {
+          messageKey: SUCCESS_MESSAGES.UPDATED,
+          channelId: response.data?.id ?? props.currentRow.id,
+        }
       }
 
       const payload = transformFormDataToCreatePayload(data)
@@ -119,7 +123,7 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
     },
     onSuccess: (result) => {
       toast.success(t(result.messageKey))
-      props.onSuccess()
+      props.onSuccess(result.channelId)
     },
     onError: (error: unknown) => {
       handleServerError(error, t(ERROR_MESSAGES.CREATE_FAILED))

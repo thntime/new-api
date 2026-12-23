@@ -3,9 +3,7 @@ package relay
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	_ "github.com/QuantumNous/new-api/plugins"
@@ -52,7 +50,6 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/xunfei"
 	"github.com/QuantumNous/new-api/relay/channel/zhipu"
 	"github.com/QuantumNous/new-api/relay/channel/zhipu_4v"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 )
 
@@ -159,14 +156,6 @@ func GetTaskPlatform(c *gin.Context) constant.TaskPlatform {
 		switch channelType {
 		case constant.ChannelTypeGeminiVeo:
 			return constant.TaskPlatform("gemini_video")
-		case constant.ChannelTypeCodeBuddy:
-			// 只有媒体接入方式（media/raccoon）的任务由 workbuddy_video 承接，
-			// 其余接入方式仍按渠道类型解析。
-			settings, _ := common.GetContextKeyType[dto.ChannelOtherSettings](c, constant.ContextKeyChannelOtherSetting)
-			switch strings.TrimSpace(settings.CodeBuddyRegion) {
-			case "media", "raccoon":
-				return constant.TaskPlatform("workbuddy_video")
-			}
 		}
 		return constant.TaskPlatform(strconv.Itoa(channelType))
 	}

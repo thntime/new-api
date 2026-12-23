@@ -17,3 +17,15 @@
 - 任务 3：定向 23 PASS / 0 FAIL / 0 SKIP；服务入口 1 项、service 全包与 dto 全包通过；`go vet` 通过；`gofmt -l` 无输出；`git diff --check` 成功。
 - 反向验证：临时移除响应前的 key 清空，契约测试按预期失败并暴露 `sk-secret-value`；还原后定向测试与检查恢复全绿。
 - 范围：只改白名单文件，原有测试零改动；未 commit、未 push、未打 tag、未部署；无受阻项。
+
+## 删除 CodeBuddy 接入方式 + 渠道 ID 可改
+- 理解的目标：彻底移除 CodeBuddy 的接入方式；所有渠道编辑时可改 ID，并原子迁移日志、额度、任务、能力等引用，按 channels 判冲突。
+- 顺序：先删接入方式，再实现后端改名服务与测试，最后接前端编辑与缓存刷新。
+- 最大风险：logs.other JSON 跨行引用、三库事务与自增序列、旧测试断言与接口契约。
+- 任务 0（2026-12-23）：HEAD 9b4a368fe，工作区干净；Go 1.26.12，Bun 1.3.14；5 组定向 Go 测试、channels 66 files/644 tests、bun run build 均通过；bun run typecheck 基线失败（Bun 无 check）。三库 DSN 未配置，后续准备临时库。
+- 任务 1（完成）：删除 CodeBuddy 的 `codebuddy_region` 字段/校验、`GetTaskPlatform` 的 media/raccoon→workbuddy_video 分支、编辑抽屉的 Access Mode UI；存量 settings 的旧 marker 仍可解析并在下次保存清掉；7 个 locale 删除 5 个仅该项使用的 key，相关旧测试改为回归断言。`model`/`relay`/`relaykit/dto` 定向测试与前端 CodeBuddy 5 tests 通过。
+- 任务 2（完成）：`ChannelUpdateRequest` 增加 `new_id`；新增 `ValidateChannelIDRename`/`RenameChannelID`，拒绝非正数/同值/已有渠道 ID，以 channels 表判冲突，主库事务内删目标旧引用、迁移 abilities/logs/quota_data/tasks/midjourneys、改 options 与 logs.other（含顶层 legacy channel_id）、重建 abilities、修正 PostgreSQL 序列；冲突 409、非法 400、独立日志库/ClickHouse 写前拒绝；保存成功后清渠道缓存并重载 options。新增三库矩阵（冲突前后全表指纹一致）、非法/不支持、事务回滚测试，均通过。
+- 任务 3（完成）：编辑态显示 Channel ID 输入（正整数），仅 ID 改变时发送 `new_id`，创建不发送；缺少 sensitive 权限不发送；成功后用响应 id 失效列表与新详情、移除旧详情并关抽屉；空值/非法值拦截。新增表单与抽屉回归测试，`bun run test src/features/channels` 67 files / 645 tests 通过（基线 644）。
+- 验证：SQLite 3.50.4、MariaDB 11.8.9-MariaDB-0+deb13u1、PostgreSQL 17.12（Debian 17.12-0+deb13u1）；`TestUpdateChannelRenameMatrix` 三子测试 PASS、0 skip，`TestUpdateChannelRejectsInvalidOrUnsupportedChannelIDRename`、`TestRenameChannelIDRollsBackOnFailure` PASS；`go test ./service -count=1`（含三库 DSN）通过；`go test ./relay`、`relaykit/dto` 全包通过；`go vet ./service ./model ./relay ./controller ./dto` 无输出；`bun run build` 通过；改动前端文件 oxlint 0 warning / 0 error。
+- 反向验证：临时去掉 CodeBuddy 旧 settings 清理 → 前端 legacy 测试失败；临时去掉 logs.channel_id 迁移 → 三库矩阵 sqlite 失败；临时跳过 logs.other 重写 → sqlite 失败；临时跳过 PostgreSQL 序列修正 → postgres 子测试失败；临时去掉 DB.Transaction 包裹 → 回滚测试失败。全部还原后复跑对应定向测试、三库矩阵与前端测试恢复全绿。
+- 说明：`bun run typecheck` 为已知基线失败（Bun 无 `check` 子命令）；`go test ./model`、`./controller` 全包在当前 Windows 临时库有与本次无关的既有失败（迁移/临时目录清理/OAuth 超时），本次相关定向用例、service 全包与 relay/relaykit 全包通过。未 commit、未 push、未打 tag、未部署；无受阻项。

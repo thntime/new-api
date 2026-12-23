@@ -28,7 +28,6 @@ import {
 import { CHANNEL_TYPE_DEFAULTS } from '../channel-type-defaults'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
-  channelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
   transformFormDataToUpdatePayload,
@@ -77,129 +76,8 @@ describe('CodeBuddy icon key', () => {
   })
 })
 
-describe('CodeBuddy access mode', () => {
-  test('defaults the region marker to empty', () => {
-    expect(CHANNEL_FORM_DEFAULT_VALUES.codebuddy_region).toBe('')
-  })
-
-  test('accepts cn, intl, codearts, raccoon, media and empty in the form schema', () => {
-    expect(
-      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'cn' }))
-        .success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'intl' }))
-        .success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(
-        codebuddyForm({ codebuddy_region: 'codearts' })
-      ).success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(
-        codebuddyForm({ codebuddy_region: 'raccoon' })
-      ).success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'media' }))
-        .success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: '' }))
-        .success
-    ).toBe(true)
-    expect(
-      channelFormSchema.safeParse(codebuddyForm({ codebuddy_region: 'eu' }))
-        .success
-    ).toBe(false)
-  })
-
-  test('writes the region marker into settings only for type 93', () => {
-    const payload = transformFormDataToCreatePayload(
-      codebuddyForm({ codebuddy_region: 'intl' })
-    )
-    expect(
-      JSON.parse(payload.channel.settings as string).codebuddy_region
-    ).toBe('intl')
-
-    const codeArtsPayload = transformFormDataToCreatePayload(
-      codebuddyForm({ codebuddy_region: 'codearts' })
-    )
-    expect(
-      JSON.parse(codeArtsPayload.channel.settings as string).codebuddy_region
-    ).toBe('codearts')
-
-    const emptyPayload = transformFormDataToCreatePayload(
-      codebuddyForm({ codebuddy_region: '' })
-    )
-    expect(
-      'codebuddy_region' in JSON.parse(emptyPayload.channel.settings as string)
-    ).toBe(false)
-
-    const otherType = transformFormDataToCreatePayload(
-      codebuddyForm({ type: 94, codebuddy_region: 'intl' })
-    )
-    expect(
-      'codebuddy_region' in JSON.parse(otherType.channel.settings as string)
-    ).toBe(false)
-  })
-
-  test('writes the Small Raccoon and Media access modes on create', () => {
-    const raccoonPayload = transformFormDataToCreatePayload(
-      codebuddyForm({ codebuddy_region: 'raccoon' })
-    )
-    expect(
-      JSON.parse(raccoonPayload.channel.settings as string).codebuddy_region
-    ).toBe('raccoon')
-
-    const mediaPayload = transformFormDataToCreatePayload(
-      codebuddyForm({ codebuddy_region: 'media' })
-    )
-    expect(
-      JSON.parse(mediaPayload.channel.settings as string).codebuddy_region
-    ).toBe('media')
-  })
-
-  test('writes and clears the Small Raccoon and Media access modes on update', () => {
-    const raccoonUpdate = transformFormDataToUpdatePayload(
-      codebuddyForm({ codebuddy_region: 'raccoon' }),
-      42
-    )
-    expect(
-      JSON.parse(raccoonUpdate.settings as string).codebuddy_region
-    ).toBe('raccoon')
-
-    const mediaUpdate = transformFormDataToUpdatePayload(
-      codebuddyForm({ codebuddy_region: 'media' }),
-      42
-    )
-    expect(JSON.parse(mediaUpdate.settings as string).codebuddy_region).toBe(
-      'media'
-    )
-
-    const clearedUpdate = transformFormDataToUpdatePayload(
-      codebuddyForm({ codebuddy_region: '' }),
-      42
-    )
-    expect(
-      'codebuddy_region' in JSON.parse(clearedUpdate.settings as string)
-    ).toBe(false)
-  })
-
-  test('leaves base_url untouched when the access mode changes', () => {
-    for (const region of ['raccoon', 'media'] as const) {
-      const payload = transformFormDataToCreatePayload(
-        codebuddyForm({
-          codebuddy_region: region,
-          base_url: 'https://codebuddy.example.com',
-        })
-      )
-      expect(payload.channel.base_url).toBe('https://codebuddy.example.com')
-    }
-  })
-
-  test('round-trips the region marker and falls back to empty for unknown values', () => {
+describe('CodeBuddy legacy access mode removal', () => {
+  test('does not load the legacy region marker into the form', () => {
     const channel = channelSchema.parse({
       id: 1,
       type: CHANNEL_TYPE_CODEBUDDY,
@@ -214,36 +92,28 @@ describe('CodeBuddy access mode', () => {
       base_url: '',
       settings: JSON.stringify({ codebuddy_region: 'cn' }),
     })
-    expect(transformChannelToFormDefaults(channel).codebuddy_region).toBe('cn')
+    const form = transformChannelToFormDefaults(channel)
+    expect('codebuddy_region' in form).toBe(false)
+  })
 
-    const codeArtsChannel = channelSchema.parse({
-      ...channel,
-      settings: JSON.stringify({ codebuddy_region: 'codearts' }),
+  test('drops the legacy region marker when creating or updating settings', () => {
+    const legacySettings = JSON.stringify({
+      codebuddy_region: 'codearts',
+      keep_me: true,
     })
-    expect(
-      transformChannelToFormDefaults(codeArtsChannel).codebuddy_region
-    ).toBe('codearts')
-
-    const raccoonChannel = channelSchema.parse({
-      ...channel,
-      settings: JSON.stringify({ codebuddy_region: 'raccoon' }),
-    })
-    expect(
-      transformChannelToFormDefaults(raccoonChannel).codebuddy_region
-    ).toBe('raccoon')
-
-    const mediaChannel = channelSchema.parse({
-      ...channel,
-      settings: JSON.stringify({ codebuddy_region: 'media' }),
-    })
-    expect(transformChannelToFormDefaults(mediaChannel).codebuddy_region).toBe(
-      'media'
+    const createPayload = transformFormDataToCreatePayload(
+      codebuddyForm({ settings: legacySettings })
     )
+    const createdSettings = JSON.parse(createPayload.channel.settings as string)
+    expect(createdSettings.keep_me).toBe(true)
+    expect('codebuddy_region' in createdSettings).toBe(false)
 
-    const unknown = channelSchema.parse({
-      ...channel,
-      settings: JSON.stringify({ codebuddy_region: 'eu' }),
-    })
-    expect(transformChannelToFormDefaults(unknown).codebuddy_region).toBe('')
+    const updatePayload = transformFormDataToUpdatePayload(
+      codebuddyForm({ settings: legacySettings }),
+      42
+    )
+    const updatedSettings = JSON.parse(updatePayload.settings as string)
+    expect(updatedSettings.keep_me).toBe(true)
+    expect('codebuddy_region' in updatedSettings).toBe(false)
   })
 })

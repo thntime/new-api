@@ -1039,7 +1039,16 @@ func UpdateChannel(c *gin.Context) {
 		Language:      i18n.StatedLang(c),
 	})
 	if err != nil {
-		common.ApiError(c, err)
+		switch {
+		case errors.Is(err, model.ErrChannelIDInvalid):
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		case errors.Is(err, model.ErrChannelIDConflict):
+			common.ApiErrorStatus(c, http.StatusConflict, err)
+		case errors.Is(err, model.ErrChannelIDRenameUnsupported):
+			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		default:
+			common.ApiError(c, err)
+		}
 		return
 	}
 	recordManageAudit(c, "channel.update", result.AuditParams)

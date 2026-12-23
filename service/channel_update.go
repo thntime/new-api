@@ -94,6 +94,12 @@ func UpdateChannel(input ChannelUpdateInput) (*ChannelUpdateResult, error) {
 		!authz.Can(input.UserID, input.UserRole, authz.ChannelSensitiveWrite) {
 		return nil, common.NewMessage("Unauthorized, insufficient privileges")
 	}
+	renameNeeded := request.NewId != nil && *request.NewId != channel.Id
+	if request.NewId != nil {
+		if err := model.ValidateChannelIDRename(channel.Id, *request.NewId); err != nil {
+			return nil, err
+		}
+	}
 
 	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
 		channel.ChannelInfo.MultiKeyMode = constant.MultiKeyMode(*channel.MultiKeyMode)
@@ -174,6 +180,13 @@ func UpdateChannel(input ChannelUpdateInput) (*ChannelUpdateResult, error) {
 	if err := channel.Update(); err != nil {
 		return nil, err
 	}
+	if renameNeeded {
+		if err := model.RenameChannelID(channel.Id, *request.NewId); err != nil {
+			return nil, err
+		}
+		channel.Id = *request.NewId
+		ClearChannelAffinityCacheAll()
+	}
 	model.InitChannelCache()
 	if proxyChanged {
 		InvalidateProxyClient(originProxy)
@@ -192,6 +205,9 @@ func UpdateChannel(input ChannelUpdateInput) (*ChannelUpdateResult, error) {
 	if channel.Type != originChannel.Type {
 		changedFields = append(changedFields, "type")
 	}
+	if renameNeeded {
+		changedFields = append(changedFields, "id")
+	}
 	if !equalStringPtr(channel.BaseURL, originChannel.BaseURL) {
 		changedFields = append(changedFields, "base_url")
 	}
@@ -205,6 +221,9 @@ func UpdateChannel(input ChannelUpdateInput) (*ChannelUpdateResult, error) {
 	}
 	if baseURLFromPluginDefault {
 		updateAudit["base_url_source"] = "plugin_default"
+	}
+	if renameNeeded {
+		updateAudit["previous_id"] = originChannel.Id
 	}
 
 	channel.Key = ""

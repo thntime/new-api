@@ -6,6 +6,7 @@ import "encoding/json"
 // describes the accepted client fields instead of exposing a persistence row.
 type ChannelUpdateRequest struct {
 	Id                 int                       `json:"id"`
+	NewId              *int                      `json:"new_id"`
 	Type               int                       `json:"type"`
 	Key                string                    `json:"key"`
 	OpenAIOrganization *string                   `json:"openai_organization"`

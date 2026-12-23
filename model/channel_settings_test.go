@@ -256,34 +256,10 @@ func TestInferencePresetSettingsAndDatabaseRoundTrip(t *testing.T) {
 	}
 }
 
-func TestChannelValidateSettingsRejectsInvalidCodeBuddyRegion(t *testing.T) {
-	tests := []struct {
-		name        string
-		channelType int
-		region      string
-		wantErr     bool
-	}{
-		{name: "invalid region rejected", channelType: constant.ChannelTypeCodeBuddy, region: "eu", wantErr: true},
-		{name: "unset", channelType: constant.ChannelTypeCodeBuddy},
-		{name: "cn", channelType: constant.ChannelTypeCodeBuddy, region: "cn"},
-		{name: "intl", channelType: constant.ChannelTypeCodeBuddy, region: "intl"},
-		{name: "codearts", channelType: constant.ChannelTypeCodeBuddy, region: "codearts"},
-		{name: "raccoon", channelType: constant.ChannelTypeCodeBuddy, region: "raccoon"},
-		{name: "media", channelType: constant.ChannelTypeCodeBuddy, region: "media"},
-		{name: "other channel type keeps region unvalidated", channelType: constant.ChannelTypeCline, region: "eu"},
+func TestChannelValidateSettingsIgnoresLegacyCodeBuddyRegion(t *testing.T) {
+	channel := &Channel{
+		Type:          constant.ChannelTypeCodeBuddy,
+		OtherSettings: `{"codebuddy_region":"codearts"}`,
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			channel := &Channel{Type: tt.channelType}
-			channel.SetOtherSettings(dto.ChannelOtherSettings{CodeBuddyRegion: tt.region})
-			err := channel.ValidateSettings()
-			if tt.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "invalid codebuddy_region")
-				return
-			}
-			require.NoError(t, err)
-		})
-	}
+	require.NoError(t, channel.ValidateSettings())
 }

@@ -21,7 +21,6 @@ import { z } from 'zod'
 import {
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
   CHANNEL_TYPE_CLINE,
-  CHANNEL_TYPE_CODEBUDDY,
   CHANNEL_TYPE_COMMANDCODE,
   CHANNEL_TYPE_NEW_API,
   CHANNEL_TYPE_OLLAMA,
@@ -252,6 +251,16 @@ function addRequiredIssue(
 
 export const channelFormSchema = z
   .object({
+    channel_id: z
+      .string()
+      .optional()
+      .refine(
+        (value) =>
+          !value?.trim() ||
+          (/^[1-9]\d*$/.test(value.trim()) &&
+            Number.isSafeInteger(Number(value))),
+        ERROR_MESSAGES.INVALID_CHANNEL_ID
+      ),
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
     base_url: z.string().optional(),
@@ -348,9 +357,6 @@ export const channelFormSchema = z
     endpoint_profile: z
       .enum(['coding', 'coding-intl', 'clinepass', ''])
       .optional(), // Coding Plan：VolcEngine(45) / ZhipuV4(26) / Moonshot(25)；coding-intl 仅 ZhipuV4 后端支持；ClinePass 仅 Cline(94)
-    codebuddy_region: z
-      .enum(['cn', 'intl', 'codearts', 'raccoon', 'media', ''])
-      .optional(), // CodeBuddy(93)：接入方式标记（国内/国际/CodeArts/小浣熊/Media），仅写入 settings，不改写 base_url
     // Field passthrough controls (stored in settings JSON)
     allow_service_tier: z.boolean().optional(), // OpenAI/Anthropic
     disable_store: z.boolean().optional(), // OpenAI only
@@ -526,6 +532,7 @@ export type ChannelFormValues = z.infer<typeof channelFormSchema>
 // ============================================================================
 
 export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
+  channel_id: '',
   name: '',
   type: 1,
   base_url: '',
@@ -577,7 +584,6 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   aws_api_type: 'invoke_model',
   azure_responses_version: '',
   endpoint_profile: '',
-  codebuddy_region: '',
   // Field passthrough controls
   allow_service_tier: false,
   disable_store: false,
@@ -671,13 +677,6 @@ export function transformChannelToFormDefaults(
   let vertexApiVersion: 'v1' | 'v1beta1' = 'v1'
   let azureResponsesVersion = ''
   let endpointProfile: 'coding' | 'coding-intl' | 'clinepass' | '' = ''
-  let codebuddyRegion:
-    | 'cn'
-    | 'intl'
-    | 'codearts'
-    | 'raccoon'
-    | 'media'
-    | '' = ''
   let isEnterpriseAccount = false
   let awsKeyType: 'ak_sk' | 'api_key' = 'ak_sk'
   let awsApiType: 'invoke_model' | 'mantle' = 'invoke_model'
@@ -712,14 +711,6 @@ export function transformChannelToFormDefaults(
         parsed.endpoint_profile === 'coding-intl' ||
         parsed.endpoint_profile === 'clinepass'
           ? parsed.endpoint_profile
-          : ''
-      codebuddyRegion =
-        parsed.codebuddy_region === 'cn' ||
-        parsed.codebuddy_region === 'intl' ||
-        parsed.codebuddy_region === 'codearts' ||
-        parsed.codebuddy_region === 'raccoon' ||
-        parsed.codebuddy_region === 'media'
-          ? parsed.codebuddy_region
           : ''
       isEnterpriseAccount = parsed.openrouter_enterprise === true
       awsKeyType = parsed.aws_key_type || 'ak_sk'
@@ -774,6 +765,7 @@ export function transformChannelToFormDefaults(
   }
 
   return {
+    channel_id: String(channel.id),
     name: channel.name || '',
     type: channel.type,
     base_url: channel.base_url || '',
@@ -811,7 +803,6 @@ export function transformChannelToFormDefaults(
     azure_responses_version: azureResponsesVersion,
     aws_key_type: awsKeyType,
     endpoint_profile: endpointProfile,
-    codebuddy_region: codebuddyRegion,
     aws_api_type: awsApiType,
     allow_service_tier: allowServiceTier,
     disable_store: disableStore,
@@ -961,15 +952,8 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.endpoint_profile
   }
 
-  // CodeBuddy (93) access mode: a region marker written to settings only.
-  // Switching it never derives or rewrites base_url.
-  if (formData.type === CHANNEL_TYPE_CODEBUDDY) {
-    if (formData.codebuddy_region) {
-      settingsObj.codebuddy_region = formData.codebuddy_region
-    } else {
-      delete settingsObj.codebuddy_region
-    }
-  } else if ('codebuddy_region' in settingsObj) {
+  // CodeBuddy 旧的接入方式已废弃；存量 settings 在下次保存时清掉。
+  if ('codebuddy_region' in settingsObj) {
     delete settingsObj.codebuddy_region
   }
 
@@ -1230,8 +1214,8 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
 export function transformFormDataToUpdatePayload(
   formData: ChannelFormValues,
   channelId: number
-): Partial<Channel> {
-  const payload: Partial<Channel> = {
+): Partial<Channel> & { new_id?: number } {
+  const payload: Partial<Channel> & { new_id?: number } = {
     id: channelId,
     name: formData.name,
     type: formData.type,
@@ -1263,6 +1247,10 @@ export function transformFormDataToUpdatePayload(
   // Only include key if it was changed (not empty)
   if (formData.key && formData.key.trim()) {
     payload.key = formData.key
+  }
+  const nextChannelId = Number(formData.channel_id?.trim())
+  if (nextChannelId && nextChannelId !== channelId) {
+    payload.new_id = nextChannelId
   }
 
   // Clean up empty strings to null for optional fields

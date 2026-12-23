@@ -221,12 +221,6 @@ type ChannelOtherSettings struct {
 	// rejection. Empty follows the default allow policy. Accepted values:
 	// "", "allow", "safe", "strict".
 	ToolLossPolicy string `json:"tool_loss_policy,omitempty"`
-	// CodeBuddyRegion 标记 CodeBuddy 渠道的接入方式：国内 "cn"、国际 "intl"、
-	// CodeArts "codearts"、小浣熊 "raccoon" 与承载媒体能力的 "media"。空值表示
-	// 未选择接入方式。该值只是接入方式标记：media 承载媒体能力、raccoon 为小浣熊
-	// 接入方式，两者都不改写 API base_url，也不改变发往上游的请求；按套餐选择端点
-	// 的 EndpointProfile 才会改写端点。
-	CodeBuddyRegion string `json:"codebuddy_region,omitempty"`
 	// PluginConfig is the config a type-61 channel gives its plugin, checked
 	// against the plugin's meta.channelConfig when the channel is saved.
 	PluginConfig json.RawMessage `json:"plugin_config,omitempty"`
@@ -276,20 +270,6 @@ func (s *ChannelOtherSettings) ValidateToolLossPolicy() error {
 		return nil
 	default:
 		return fmt.Errorf("invalid tool_loss_policy: %s", s.ToolLossPolicy)
-	}
-}
-
-// ValidateCodeBuddyRegion 校验 CodeBuddy 接入方式标记。空值（含纯空白）表示未
-// 选择接入方式。
-func (s *ChannelOtherSettings) ValidateCodeBuddyRegion() error {
-	if s == nil {
-		return nil
-	}
-	switch strings.TrimSpace(s.CodeBuddyRegion) {
-	case "", "cn", "intl", "codearts", "raccoon", "media":
-		return nil
-	default:
-		return fmt.Errorf("invalid codebuddy_region: %s", s.CodeBuddyRegion)
 	}
 }
 

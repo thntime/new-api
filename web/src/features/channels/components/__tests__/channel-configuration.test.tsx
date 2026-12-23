@@ -49,6 +49,7 @@ import {
   CHANNEL_TYPE_SGLANG,
   CHANNEL_TYPE_VLLM,
 } from '../../constants'
+import { channelsQueryKeys } from '../../lib/channel-actions'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelsProvider } from '../channels-provider'
@@ -3276,31 +3277,82 @@ test('AWS interface selection is disabled without sensitive channel write permis
   ).toBeDisabled()
 })
 
-test('CodeBuddy access mode offers Small Raccoon and Media and saves the choice to settings', async () => {
+test('CodeBuddy no longer shows the access mode and clears the legacy marker on save', async () => {
   editingChannel = {
     ...editingChannel,
     type: CHANNEL_TYPE_CODEBUDDY,
-    settings: '{}',
+    settings: JSON.stringify({ codebuddy_region: 'raccoon', keep_me: true }),
   }
-  const put = vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
 
-  const selector = await screen.findByRole('combobox', { name: 'Access Mode' })
-  await user.click(selector)
+  await screen.findByDisplayValue('Existing channel')
   expect(
-    screen.getByRole('option', { name: 'Small Raccoon' })
-  ).toBeInTheDocument()
-  expect(screen.getByRole('option', { name: 'Media' })).toBeInTheDocument()
-  await user.click(screen.getByRole('option', { name: 'Small Raccoon' }))
-  expect(selector).toHaveTextContent('Small Raccoon')
+    screen.queryByRole('combobox', { name: 'Access Mode' })
+  ).not.toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: 'Update Channel' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { settings: string }
-  expect(JSON.parse(payload.settings)).toMatchObject({
-    codebuddy_region: 'raccoon',
+  const saved = JSON.parse(payload.settings)
+  expect(saved.keep_me).toBe(true)
+  expect(saved.codebuddy_region).toBeUndefined()
+})
+
+test('editing the channel ID sends new_id and drops the old detail cache', async () => {
+  const put = vi.spyOn(api, 'put').mockResolvedValue({
+    data: {
+      success: true,
+      data: { ...editingChannel, id: 77, name: 'Renamed channel' },
+    },
   })
+  const removeQueries = vi.spyOn(client, 'removeQueries')
+  const invalidateQueries = vi.spyOn(client, 'invalidateQueries')
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+
+  const input = await screen.findByRole('spinbutton', { name: /Channel ID/ })
+  expect(input).toHaveValue(42)
+  await user.clear(input)
+  await user.type(input, '77')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as {
+    id: number
+    new_id?: number
+  }
+  expect(payload.id).toBe(42)
+  expect(payload.new_id).toBe(77)
+  await waitFor(() =>
+    expect(removeQueries).toHaveBeenCalledWith({
+      queryKey: channelsQueryKeys.detail(42),
+    })
+  )
+  expect(invalidateQueries).toHaveBeenCalledWith({
+    queryKey: channelsQueryKeys.lists(),
+  })
+  expect(invalidateQueries).toHaveBeenCalledWith({
+    queryKey: channelsQueryKeys.detail(77),
+  })
+})
+
+test('clearing the channel ID blocks saving', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+
+  const input = await screen.findByRole('spinbutton', { name: /Channel ID/ })
+  await user.clear(input)
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+
+  expect(await screen.findByText('Channel ID is required')).toBeInTheDocument()
+  expect(put).not.toHaveBeenCalled()
 })
 
 function getFallbackModelSwitch(): HTMLElement {
