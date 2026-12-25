@@ -79,6 +79,19 @@ describe('calculateDashboardStats', () => {
     expect(stats.hasCompleteTokenBreakdown).toBe(false)
   })
 
+  it('marks zero-token legacy rows without breakdown fields incomplete', () => {
+    const stats = calculateDashboardStats([
+      {
+        created_at: 3600,
+        token_used: 0,
+        cache_read_tokens: 0,
+        count: 1,
+      },
+    ])
+
+    expect(stats.hasCompleteTokenBreakdown).toBe(false)
+  })
+
   it('keeps empty and zero-token rows complete', () => {
     expect(calculateDashboardStats([]).hasCompleteTokenBreakdown).toBe(true)
     expect(

@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestRecordConsumeLogWritesPromptCompletionToQuotaData(t *testing.T) {
+func TestQuotaDataRecordConsumeLogWritesPromptCompletion(t *testing.T) {
 	truncateTables(t)
 	require.NoError(t, DB.Exec("DELETE FROM quota_data").Error)
 	CacheQuotaDataLock.Lock()
@@ -58,6 +58,44 @@ func TestRecordConsumeLogWritesPromptCompletionToQuotaData(t *testing.T) {
 	assert.EqualValues(t, 100, row.TokenUsed)
 	assert.EqualValues(t, 80, row.PromptTokens)
 	assert.EqualValues(t, 20, row.CompletionTokens)
+}
+
+func TestQuotaDataTaskBillingLeavesTokenBreakdownZero(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.Exec("DELETE FROM quota_data").Error)
+	CacheQuotaDataLock.Lock()
+	CacheQuotaData = make(map[string]*QuotaData)
+	CacheQuotaDataLock.Unlock()
+
+	oldDataExportEnabled := common.DataExportEnabled
+	oldLogConsumeEnabled := common.LogConsumeEnabled
+	oldNodeName := common.NodeName
+	common.DataExportEnabled = true
+	common.LogConsumeEnabled = true
+	common.NodeName = "node-task"
+	t.Cleanup(func() {
+		common.DataExportEnabled = oldDataExportEnabled
+		common.LogConsumeEnabled = oldLogConsumeEnabled
+		common.NodeName = oldNodeName
+	})
+
+	RecordTaskBillingLog(RecordTaskBillingLogParams{
+		UserId:    1,
+		LogType:   LogTypeConsume,
+		ChannelId: 1,
+		ModelName: "task-model",
+		Quota:     100,
+		TokenId:   11,
+		Group:     "vip",
+		Other:     NewLogOther(),
+	})
+	SaveQuotaDataCache()
+
+	var row QuotaData
+	require.NoError(t, DB.Where("node_name = ?", "node-task").First(&row).Error)
+	assert.EqualValues(t, 0, row.TokenUsed)
+	assert.EqualValues(t, 0, row.PromptTokens)
+	assert.EqualValues(t, 0, row.CompletionTokens)
 }
 
 func TestQuotaDataRecordsPromptCompletionTokens(t *testing.T) {

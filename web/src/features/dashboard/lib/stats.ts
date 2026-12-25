@@ -41,6 +41,8 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
       const cacheRead = item.cache_read_tokens ?? 0
       const cacheCreation = item.cache_creation_tokens ?? 0
       const tokenUsed = Number(item.token_used) || 0
+      const hasTokenBreakdownFields =
+        item.prompt_tokens != null && item.completion_tokens != null
       const promptTokens = Number(item.prompt_tokens) || 0
       const completionTokens = Number(item.completion_tokens) || 0
       return {
@@ -57,6 +59,7 @@ export function calculateDashboardStats(data: QuotaDataItem[]) {
           (Number.isFinite(cacheCreation) ? Math.max(0, cacheCreation) : 0),
         hasCompleteTokenBreakdown:
           acc.hasCompleteTokenBreakdown &&
+          hasTokenBreakdownFields &&
           promptTokens + completionTokens === tokenUsed,
       }
     },
