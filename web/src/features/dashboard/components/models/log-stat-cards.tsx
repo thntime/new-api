@@ -117,6 +117,8 @@ export function LogStatCards(props: LogStatCardsProps) {
     rpm: stats?.totalCount ?? 0,
     quota: stats?.totalQuota ?? 0,
     tpm: stats?.totalTokens ?? 0,
+    promptTokens: stats?.totalPromptTokens ?? 0,
+    completionTokens: stats?.totalCompletionTokens ?? 0,
     cacheRead: stats?.totalCacheReadTokens ?? 0,
     cacheCreation: stats?.totalCacheCreationTokens ?? 0,
   }
@@ -124,6 +126,10 @@ export function LogStatCards(props: LogStatCardsProps) {
   const items = statCardsConfig.map((config) => {
     const rawValue = config.getValue(adaptedStats, timeRangeMinutes)
     const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    const isTokenBreakdownCard =
+      config.key === 'inputTokens' || config.key === 'outputTokens'
+    const missingTokenBreakdown =
+      stats !== null && !stats.hasCompleteTokenBreakdown && isTokenBreakdownCard
     const formatted =
       config.key === 'quota'
         ? {
@@ -135,8 +141,8 @@ export function LogStatCards(props: LogStatCardsProps) {
     return {
       key: config.key,
       title: config.title,
-      value: formatted.displayValue,
-      fullValue: formatted.fullValue,
+      value: missingTokenBreakdown ? '—' : formatted.displayValue,
+      fullValue: missingTokenBreakdown ? '—' : formatted.fullValue,
       desc: config.description,
       icon: config.icon,
       iconTone: config.iconTone,
@@ -145,7 +151,7 @@ export function LogStatCards(props: LogStatCardsProps) {
 
   return (
     <div className='overflow-hidden rounded-lg border'>
-      <div className='divide-border/60 grid min-w-0 grid-cols-2 divide-x sm:grid-cols-3 lg:grid-cols-7'>
+      <div className='divide-border/60 grid min-w-0 grid-cols-2 divide-x sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9'>
         {items.map((it, idx) => {
           const Icon = it.icon
           let valueContent

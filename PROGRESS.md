@@ -29,3 +29,14 @@
 - 验证：SQLite 3.50.4、MariaDB 11.8.9-MariaDB-0+deb13u1、PostgreSQL 17.12（Debian 17.12-0+deb13u1）；`TestUpdateChannelRenameMatrix` 三子测试 PASS、0 skip，`TestUpdateChannelRejectsInvalidOrUnsupportedChannelIDRename`、`TestRenameChannelIDRollsBackOnFailure` PASS；`go test ./service -count=1`（含三库 DSN）通过；`go test ./relay`、`relaykit/dto` 全包通过；`go vet ./service ./model ./relay ./controller ./dto` 无输出；`bun run build` 通过；改动前端文件 oxlint 0 warning / 0 error。
 - 反向验证：临时去掉 CodeBuddy 旧 settings 清理 → 前端 legacy 测试失败；临时去掉 logs.channel_id 迁移 → 三库矩阵 sqlite 失败；临时跳过 logs.other 重写 → sqlite 失败；临时跳过 PostgreSQL 序列修正 → postgres 子测试失败；临时去掉 DB.Transaction 包裹 → 回滚测试失败。全部还原后复跑对应定向测试、三库矩阵与前端测试恢复全绿。
 - 说明：`bun run typecheck` 为已知基线失败（Bun 无 `check` 子命令）；`go test ./model`、`./controller` 全包在当前 Windows 临时库有与本次无关的既有失败（迁移/临时目录清理/OAuth 超时），本次相关定向用例、service 全包与 relay/relaykit 全包通过。未 commit、未 push、未打 tag、未部署；无受阻项。
+
+## 数据看板输入/输出 Token 统计
+- 任务 0（2026-12-25）：HEAD `ff49f1cef`，工作区干净；Go 看板统计基线 3 通过，前端看板基线 60 通过；Bun 1.3.14 无 `check`，改用 `bunx bun@1.4.4 run typecheck`；本机无 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN`，三库真库待验证。
+- 理解的目标：把 `prompt_tokens`/`completion_tokens` 写入 `quota_data`，在模型分析页总 Token 后显示输入、输出两张卡，并使新数据两卡之和等于总 Token。
+- 顺序：先补后端写入、缓存合并、累加与查询，再补前端统计与卡片，最后跑正反向验证并更新记录。
+- 最大风险：漏掉缓存合并或数据库累加路径；旧数据无分项被误显示为 0；三库真库验证可能受环境限制。
+- 任务 1（完成）：`QuotaData`、`QuotaDataLogParams` 增加 `PromptTokens`/`CompletionTokens`（JSON `prompt_tokens`/`completion_tokens`，`int64`，`gorm:"default:0"`）；`RecordConsumeLog` 写入两者，`LogQuotaData`、`logQuotaDataCache`、`increaseQuotaData` 三条路径均累加，四个聚合查询都带 `sum(...)`。新增 `model/usedata_test.go` 覆盖 `RecordConsumeLog` 接线、同小时缓存合并、保存后再写入的数据库累加、四个查询合计，以及旧表 `AutoMigrate` 加列且保留旧行。
+- 任务 2（完成）：`QuotaDataItem` 增加分项字段；`calculateDashboardStats` 汇总输入/输出并返回 `hasCompleteTokenBreakdown`；模型分析页总 Token 后新增「Input Tokens」「Output Tokens」两张卡，旧行缺分项时两张卡显示 `—`，网格改为 `grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9`。新增 `stats.test.ts` 和 `log-stat-cards.test.tsx`。
+- 验证：`go test ./model -run 'QuotaData|LogQuotaData' -count=1` 6 个顶层用例通过、`TestQuotaDataAutoMigrate/sqlite` 通过、0 skip；`go vet ./model` 通过；`gofmt -l` 无输出。`bun run test -- src/features/dashboard` 9 文件 / 65 测试通过（基线 60，新增 5）。`bunx bun@1.4.4 run typecheck` 通过；`bunx bun@1.4.4 run build` 通过；6 个前端改动文件 oxlint 0 error（2 个原有 warning）。生产 CSS 已生成 `grid-cols-9` 规则。
+- 反向验证：临时把 `RecordConsumeLog` 的 `PromptTokens` 改成传 `CompletionTokens`，定向测试失败（expected 80，actual 20）；还原后 6 个顶层用例全绿。临时去掉 `totalPromptTokens` 的累加，`stats.test.ts` 与 `log-stat-cards.test.tsx` 各失败 1 项；还原后 65 个测试全绿。
+- 受阻：本机无 `TEST_MYSQL_DSN`/`TEST_POSTGRES_DSN`，三库真库只实际跑了 SQLite；已建 `BLOCKED.md`，未宣称三库通过。已本地提交；未 push、未打 tag、未部署。
