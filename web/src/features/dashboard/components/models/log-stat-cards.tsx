@@ -16,31 +16,243 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { CalendarDays } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getUserQuotaDates } from '@/features/dashboard/api'
-import { useModelStatCardsConfig } from '@/features/dashboard/hooks/use-dashboard-config'
 import {
-  buildQueryParams,
+  TIME_GRANULARITY_OPTIONS,
+  USAGE_METRICS,
+} from '@/features/dashboard/constants'
+import {
+  useModelStatCardsConfig,
+  useUsageMetrics,
+} from '@/features/dashboard/hooks/use-dashboard-config'
+import { buildQueryParams, getDefaultDays } from '@/features/dashboard/lib'
+import {
+  cacheRate,
   calculateDashboardStats,
-  getDefaultDays,
-} from '@/features/dashboard/lib'
+  formatCacheRate,
+  formatUsageCount,
+} from '@/features/dashboard/lib/stats'
 import type {
-  QuotaDataItem,
+  AnalyticsMetric,
   DashboardFilters,
+  QuotaDataItem,
+  UsageMetric,
+  UsageRange,
+  UsageTotals,
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
-import { computeTimeRange } from '@/lib/time'
+import dayjs from '@/lib/dayjs'
+import {
+  formatCompactNumber,
+  formatLogQuota,
+  formatNumber,
+  formatQuota,
+} from '@/lib/format'
+import { computeTimeRange, type TimeGranularity } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-interface LogStatCardsProps {
+const ANALYTICS_METRICS = [...USAGE_METRICS, 'cacheRate'] as const
+
+type LogStatCardsAnalyticsProps = {
+  totals: UsageTotals
+  range: UsageRange
+  scope: string
+} & (
+  | {
+      granularity: TimeGranularity
+      metric: AnalyticsMetric
+      onMetricChange: (metric: AnalyticsMetric) => void
+    }
+  | {
+      granularity?: never
+      metric: UsageMetric
+      onMetricChange: (metric: UsageMetric) => void
+    }
+)
+
+type LogStatCardsLegacyProps = {
+  totals?: never
+  range?: never
+  scope?: never
+  granularity?: never
+  metric?: never
+  onMetricChange?: never
   filters?: DashboardFilters
   onDataUpdate?: (data: QuotaDataItem[], loading: boolean) => void
+}
+
+type LogStatCardsProps = LogStatCardsAnalyticsProps | LogStatCardsLegacyProps
+
+export function LogStatCards(props: LogStatCardsProps) {
+  if (props.totals === undefined) {
+    return (
+      <LegacyLogStatCards
+        filters={props.filters}
+        onDataUpdate={props.onDataUpdate}
+      />
+    )
+  }
+  return <AnalyticsLogStatCards {...props} />
+}
+
+function AnalyticsLogStatCards(props: LogStatCardsAnalyticsProps) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const metrics = useUsageMetrics()
+  const totals = props.totals
+  const rate = formatCacheRate(cacheRate(totals), locale)
+  const keys = props.granularity ? ANALYTICS_METRICS : USAGE_METRICS
+  const minutes = (props.range.end_timestamp - props.range.start_timestamp) / 60
+  const granularity = TIME_GRANULARITY_OPTIONS.find(
+    (option) => option.value === props.granularity
+  )
+  const start = dayjs.unix(props.range.start_timestamp)
+  const end = dayjs.unix(props.range.end_timestamp)
+  const caption = (key: AnalyticsMetric) => {
+    if (key === 'cacheRate') return t('Based on input tokens')
+    if (key === 'cacheRead' && !props.granularity) {
+      return `${metrics.cacheRate.title} ${rate}`
+    }
+    if (key === 'requests' || key === 'tokens') {
+      if (minutes <= 0) return '—'
+      const rate = totals[key] / minutes
+      const average =
+        rate > 0 && rate < 0.01
+          ? `<${formatNumber(0.01, locale)}`
+          : formatNumber(rate, locale)
+      return `${key === 'requests' ? t('Average RPM') : t('Average TPM')} ${average}`
+    }
+    if (!totals.requests) return '—'
+    const average = totals[key] / totals.requests
+    const value =
+      key === 'quota' ? formatLogQuota(average) : formatNumber(average, locale)
+    return `${t('Per request')} ${value}`
+  }
+  const tokenBreakdown = [
+    {
+      key: 'inputTokens',
+      label: t('Input Tokens'),
+      value: totals.promptTokens,
+    },
+    {
+      key: 'outputTokens',
+      label: t('Output Tokens'),
+      value: totals.completionTokens,
+    },
+  ]
+
+  return (
+    <div className='@container space-y-2'>
+      <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+        <span
+          className='text-foreground max-w-full truncate font-medium'
+          title={props.scope}
+        >
+          {props.scope}
+        </span>
+        <CalendarDays aria-hidden className='size-3.5' />
+        <span className='tabular-nums'>
+          {start.format('YYYY-MM-DD HH:mm')} – {end.format('YYYY-MM-DD HH:mm')}
+        </span>
+        {granularity && <span>· {t(granularity.label)}</span>}
+        <span className='sm:ml-auto'>{t('Hourly totals may be delayed.')}</span>
+      </div>
+      <Tabs
+        value={props.metric}
+        onValueChange={(key) => {
+          if (key === 'cacheRate') {
+            if (props.granularity) props.onMetricChange(key)
+            return
+          }
+          props.onMetricChange(key as UsageMetric)
+        }}
+      >
+        <TabsList
+          aria-label={granularity ? t('Usage metric') : t('Flow width metric')}
+          className={cn(
+            'grid w-full grid-cols-2 gap-2 bg-transparent p-0 group-data-horizontal/tabs:h-auto',
+            props.granularity
+              ? '@lg:grid-cols-3 @4xl:grid-cols-6'
+              : '@3xl:grid-cols-5'
+          )}
+        >
+          {keys.map((key) => {
+            const { title, icon: Icon, tone } = metrics[key]
+            let full = rate
+            let display = rate
+            if (key === 'quota') {
+              full = formatLogQuota(totals.quota)
+              display = formatQuota(totals.quota)
+            } else if (key !== 'cacheRate') {
+              full = formatNumber(totals[key], locale)
+              display = formatUsageCount(totals[key], locale)
+            }
+            const description = caption(key)
+            return (
+              <TabsTrigger
+                key={key}
+                value={key}
+                aria-label={title}
+                aria-description={`${full} · ${description}`}
+                title={`${title} · ${full}`}
+                className={cn(
+                  'bg-card text-foreground border-border hover:bg-muted/40 data-active:border-primary/65 data-active:bg-primary/5 dark:data-active:border-primary/65 dark:data-active:bg-primary/10 h-full min-w-0 flex-col items-start justify-start gap-1 rounded-[min(1.25rem,var(--radius)*2.25)] px-3 py-2.5 text-left whitespace-normal @3xl:py-3 @6xl:px-4',
+                  !props.granularity &&
+                    key === 'quota' &&
+                    'col-span-2 flex-row flex-wrap items-center justify-between gap-x-2 @3xl:col-span-1 @3xl:flex-col @3xl:flex-nowrap @3xl:items-start @3xl:justify-start'
+                )}
+              >
+                <span className='text-muted-foreground flex items-center gap-1.5 text-xs leading-4 font-medium tracking-wide @5xl:gap-2 @5xl:tracking-wider'>
+                  <IconBadge tone={tone} size='stat' className='rounded-full'>
+                    <Icon aria-hidden />
+                  </IconBadge>
+                  {title}
+                  {(key === 'cacheRead' || key === 'cacheWrite') &&
+                    ` · ${t('Tokens')}`}
+                </span>
+                <span className='text-foreground max-w-full truncate font-mono text-lg leading-tight font-bold tracking-tight tabular-nums @lg:text-xl @5xl:text-2xl @5xl:leading-normal'>
+                  {display}
+                </span>
+                <span className='text-muted-foreground/85 text-xs font-normal break-words tabular-nums'>
+                  {description}
+                </span>
+              </TabsTrigger>
+            )
+          })}
+        </TabsList>
+      </Tabs>
+      <div className='text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs'>
+        {tokenBreakdown.map((item) => {
+          const value = item.value
+          const full = value === undefined ? '—' : formatNumber(value, locale)
+          const display =
+            value === undefined ? '—' : formatUsageCount(value, locale)
+          return (
+            <span
+              key={item.key}
+              role='group'
+              aria-label={item.label}
+              title={full}
+              className='flex items-center gap-1.5'
+            >
+              <span>{item.label}</span>
+              <b className='text-foreground font-mono font-semibold tabular-nums'>
+                {display}
+              </b>
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
 }
 
 const MAX_INLINE_STAT_CHARS = 7
@@ -58,7 +270,10 @@ function formatStatNumber(value: number, locale: Intl.LocalesArgument) {
   }
 }
 
-export function LogStatCards(props: LogStatCardsProps) {
+function LegacyLogStatCards(props: {
+  filters?: DashboardFilters
+  onDataUpdate?: (data: QuotaDataItem[], loading: boolean) => void
+}) {
   const { i18n } = useTranslation()
   const statCardsConfig = useModelStatCardsConfig()
   const user = useAuthStore((state) => state.auth.user)

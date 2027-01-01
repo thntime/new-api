@@ -60,6 +60,21 @@ describe('channel health layout', () => {
       within(options).getByRole('button', { name: 'Add schedule' })
     ).toBeVisible()
     expect(
+      within(options).getByRole('spinbutton', {
+        name: 'Test interval (minutes)',
+      })
+    ).toBeVisible()
+    expect(
+      within(options).getByRole('spinbutton', {
+        name: 'Recovery interval (minutes)',
+      })
+    ).toHaveValue(0)
+    expect(
+      within(options).queryByRole('spinbutton', {
+        name: 'Channel test concurrency',
+      })
+    ).not.toBeInTheDocument()
+    expect(
       screen.queryByRole('group', { name: /^Scheduled test options \d+$/ })
     ).not.toBeInTheDocument()
   })
@@ -150,6 +165,24 @@ describe('channel health layout', () => {
     expect(
       screen.getAllByRole('group', { name: /^Scheduled test options \d+$/ })
     ).toHaveLength(1)
+  })
+
+  it('keeps long mode names inside one narrow column and lets the selection wrap', async () => {
+    const user = userEvent.setup()
+    show()
+    const options = screen.getByRole('group', {
+      name: 'Scheduled test options',
+    })
+    await user.click(
+      within(options).getByRole('button', { name: 'Add schedule' })
+    )
+    const row = screen.getByRole('group', { name: 'Scheduled test options 1' })
+    const trigger = within(row).getByRole('combobox')
+    expect(options).toHaveClass('grid-cols-1', 'lg:grid-cols-2')
+    expect(trigger).toHaveClass(
+      'whitespace-normal',
+      'data-[size=default]:h-auto'
+    )
   })
 
   it('marks every switch row as full width so it never shares a grid row with an input', () => {

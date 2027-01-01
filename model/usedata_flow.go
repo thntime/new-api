@@ -8,19 +8,23 @@ import (
 )
 
 type FlowQuotaData struct {
-	UserID      int    `json:"user_id,omitempty" gorm:"column:user_id"`
-	Username    string `json:"username,omitempty" gorm:"column:username"`
-	NodeName    string `json:"node_name,omitempty" gorm:"column:node_name"`
-	TokenID     int    `json:"token_id,omitempty" gorm:"column:token_id"`
-	TokenName   string `json:"token_name,omitempty" gorm:"-"`
-	UseGroup    string `json:"use_group" gorm:"column:use_group"`
-	ChannelID   int    `json:"channel_id,omitempty" gorm:"column:channel_id"`
-	ChannelName string `json:"channel_name,omitempty" gorm:"-"`
-	ModelName   string `json:"model_name" gorm:"column:model_name"`
-	TokenUsed   int    `json:"token_used" gorm:"column:token_used"`
-	Count       int    `json:"count" gorm:"column:count"`
-	Quota       int    `json:"quota" gorm:"column:quota"`
-	CreatedAt   int64  `json:"created_at" gorm:"column:created_at"`
+	UserID              int    `json:"user_id,omitempty" gorm:"column:user_id"`
+	Username            string `json:"username,omitempty" gorm:"column:username"`
+	NodeName            string `json:"node_name,omitempty" gorm:"column:node_name"`
+	TokenID             int    `json:"token_id,omitempty" gorm:"column:token_id"`
+	TokenName           string `json:"token_name,omitempty" gorm:"-"`
+	UseGroup            string `json:"use_group" gorm:"column:use_group"`
+	ChannelID           int    `json:"channel_id,omitempty" gorm:"column:channel_id"`
+	ChannelName         string `json:"channel_name,omitempty" gorm:"-"`
+	ModelName           string `json:"model_name" gorm:"column:model_name"`
+	TokenUsed           int    `json:"token_used" gorm:"column:token_used"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens"`
+	InputTokens         int64  `json:"input_tokens"`
+	CacheRateReadTokens int64  `json:"cache_rate_read_tokens"`
+	Count               int    `json:"count" gorm:"column:count"`
+	Quota               int    `json:"quota" gorm:"column:quota"`
+	CreatedAt           int64  `json:"created_at" gorm:"column:created_at"`
 }
 
 func GetFlowQuotaData(startTime int64, endTime int64, username string, userID int, role int) ([]*FlowQuotaData, error) {
@@ -44,7 +48,7 @@ func flowQuotaBaseQuery(startTime int64, endTime int64) *gorm.DB {
 func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := flowQuotaBaseQuery(startTime, endTime).
-		Select("token_id, use_group, model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("token_id, use_group, model_name, "+quotaDataTotals).
 		Where("user_id = ?", userID).
 		Group("token_id, use_group, model_name").
 		Order("quota DESC").
@@ -58,7 +62,7 @@ func getSelfFlowQuotaData(startTime int64, endTime int64, userID int) ([]*FlowQu
 func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
-		Select("user_id, username, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used")
+		Select("user_id, username, use_group, model_name, channel_id, " + quotaDataTotals)
 	if username != "" {
 		query = query.Where("username = ?", username)
 	}
@@ -75,7 +79,7 @@ func getAdminFlowQuotaData(startTime int64, endTime int64, username string) ([]*
 func getRootFlowQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	query := flowQuotaBaseQuery(startTime, endTime).
-		Select("user_id, username, node_name, token_id, use_group, model_name, channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used")
+		Select("user_id, username, node_name, token_id, use_group, model_name, channel_id, " + quotaDataTotals)
 	if username != "" {
 		query = query.Where("username = ?", username)
 	}
@@ -182,7 +186,7 @@ func fillFlowChannelNames(rows []*FlowQuotaData) error {
 // userID 为 0 时统计全站;userID > 0 时仅统计该用户。
 func GetTokenQuotaTrendData(userID int, startTime int64, endTime int64) ([]*FlowQuotaData, error) {
 	query := DB.Table("quota_data").
-		Select("token_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, created_at").
+		Select("token_id, "+quotaDataTotals+", created_at").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Where("token_id > 0")
 	if userID > 0 {
@@ -200,7 +204,7 @@ func GetTokenQuotaTrendData(userID int, startTime int64, endTime int64) ([]*Flow
 // 统计口径与 /api/data 一致，不做 flow 接口的 use_group 过滤。
 func GetAllTokenQuotaData(startTime int64, endTime int64, username string) ([]*FlowQuotaData, error) {
 	query := DB.Table("quota_data").
-		Select("token_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("token_id, "+quotaDataTotals).
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Where("token_id > 0")
 	if username != "" {
@@ -221,7 +225,7 @@ func GetAllTokenQuotaData(startTime int64, endTime int64, username string) ([]*F
 func GetTokenQuotaDataByUserId(userId int, startTime int64, endTime int64) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := DB.Table("quota_data").
-		Select("token_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("token_id, "+quotaDataTotals).
 		Where("user_id = ? and created_at >= ? and created_at <= ?", userId, startTime, endTime).
 		Where("token_id > 0").
 		Group("token_id").
@@ -238,7 +242,7 @@ func GetTokenQuotaDataByUserId(userId int, startTime int64, endTime int64) ([]*F
 func GetAllChannelQuotaData(startTime int64, endTime int64) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := DB.Table("quota_data").
-		Select("channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used").
+		Select("channel_id, "+quotaDataTotals).
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Where("channel_id > 0").
 		Group("channel_id").
@@ -254,7 +258,7 @@ func GetAllChannelQuotaData(startTime int64, endTime int64) ([]*FlowQuotaData, e
 func GetChannelQuotaTrendData(startTime int64, endTime int64) ([]*FlowQuotaData, error) {
 	rows := make([]*FlowQuotaData, 0)
 	err := DB.Table("quota_data").
-		Select("channel_id, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, created_at").
+		Select("channel_id, "+quotaDataTotals+", created_at").
 		Where("created_at >= ? and created_at <= ?", startTime, endTime).
 		Where("channel_id > 0").
 		Group("channel_id, created_at").

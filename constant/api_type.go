@@ -47,5 +47,6 @@ const (
 	// APITypeProviderPlugin serves a task plugin channel (type 61) whose
 	// plugin has relay routes; ChannelType2APIType never returns it.
 	APITypeProviderPlugin
+	APITypeOpenCode
 	APITypeDummy // this one is only for count, do not add any channel after this
 )

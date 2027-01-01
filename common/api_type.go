@@ -93,6 +93,8 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		apiType = constant.APITypeCline
 	case constant.ChannelTypeCodeBuddy:
 		apiType = constant.APITypeCodeBuddy
+	case constant.ChannelTypeOpenCode:
+		apiType = constant.APITypeOpenCode
 	}
 	if apiType == -1 {
 		// Task plugin channels are served by the task relay and must never

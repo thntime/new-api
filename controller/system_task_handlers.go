@@ -59,19 +59,68 @@ func (systemTaskCleanupHandler) Run(ctx context.Context, task *model.SystemTask,
 	finishSystemTaskHandler(task, runnerID, status, map[string]int64{"deleted_count": deleted}, err)
 }
 
-// channelTestHandler executes the manual "test all channels" task. Scheduled
-// channel tests use one lane handler per mode below.
+// channelTestHandler executes the manual "test all channels" task and, when
+// no explicit ChannelTestSchedules are configured, the legacy single-plan
+// inspection/recovery schedule. Explicit plans use the per-mode lanes below.
 type channelTestHandler struct{}
 
 func (channelTestHandler) Type() string { return model.SystemTaskTypeChannelTest }
+
+func (channelTestHandler) Enabled() bool {
+	settings := operation_setting.GetMonitorSetting()
+	return settings.AutoTestChannelEnabled && len(settings.ChannelTestSchedules) == 0
+}
 
 // channelTestTaskPayload controls one channel test run. A manual "test all
 // channels" trigger sets Mode=scheduled_all and Notify=true. A scheduled lane
 // sets its own mode and leaves Notify false. An empty mode on a legacy task row
 // falls back to the legacy monitor ChannelTestMode.
 type channelTestTaskPayload struct {
-	Mode   string `json:"mode,omitempty"`
-	Notify bool   `json:"notify,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Notify  bool   `json:"notify,omitempty"`
+	Inspect bool   `json:"inspect,omitempty"`
+	Recover bool   `json:"recover,omitempty"`
+	// Preserve the other clock when only one group runs. An older task or a
+	// manual bulk test has neither flag and counts as a full round.
+	LastInspection int64 `json:"last_inspection,omitempty"`
+	LastRecovery   int64 `json:"last_recovery,omitempty"`
+}
+
+func (channelTestHandler) NextRun(latest *model.SystemTask, now int64) (any, bool) {
+	next, due := nextChannelTest(operation_setting.GetMonitorSetting(), latest, now)
+	if next.Recover && !next.Inspect {
+		// During a rolling upgrade older runners only understand Mode. Never
+		// let a frequent recovery pass trigger a full inspection on one.
+		next.Mode = operation_setting.ChannelTestModePassiveRecovery
+	}
+	return next, due
+}
+
+func nextChannelTest(settings *operation_setting.MonitorSetting, latest *model.SystemTask, now int64) (channelTestTaskPayload, bool) {
+	next := channelTestTaskPayload{Mode: settings.ChannelTestMode}
+	if latest != nil {
+		var previous channelTestTaskPayload
+		var result struct {
+			StartedAt int64 `json:"started_at"`
+		}
+		// Legacy, interrupted and failed runs may only have a creation time.
+		if err := common.UnmarshalJsonStr(latest.Result, &result); err != nil || result.StartedAt <= 0 {
+			result.StartedAt = latest.CreatedAt
+		}
+		next.LastInspection, next.LastRecovery = result.StartedAt, result.StartedAt
+		if err := latest.DecodePayload(&previous); err == nil {
+			if previous.Recover && !previous.Inspect {
+				next.LastInspection = previous.LastInspection
+			}
+			if previous.Inspect && !previous.Recover {
+				next.LastRecovery = previous.LastRecovery
+			}
+		}
+	}
+	next.Inspect = settings.ChannelTestMode != operation_setting.ChannelTestModePassiveRecovery &&
+		(next.LastInspection == 0 || float64(now-next.LastInspection) >= settings.AutoTestChannelMinutes*60)
+	next.Recover = next.LastRecovery == 0 || float64(now-next.LastRecovery) >= settings.ChannelRecoveryMinutes*60
+	return next, next.Inspect || next.Recover
 }
 
 func (channelTestHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
@@ -84,9 +133,11 @@ func runChannelTestSystemTask(ctx context.Context, task *model.SystemTask, runne
 		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
 		return
 	}
-	summary, err := runChannelTestTask(ctx, payload.Mode, payload.Notify, service.NewSystemTaskProgressReporter(task, runnerID))
+	startedAt := common.GetTimestamp()
+	summary, err := runChannelTestTask(ctx, payload, service.NewSystemTaskProgressReporter(task, runnerID))
+	summary.StartedAt = startedAt
 	if err != nil {
-		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, nil, err)
+		finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusFailed, summary, err)
 		return
 	}
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
@@ -106,10 +157,10 @@ func (channelTestScheduleHandler) ActiveKey() string { return model.SystemTaskTy
 
 func (h channelTestScheduleHandler) Enabled() bool {
 	setting := operation_setting.GetMonitorSetting()
-	if !setting.AutoTestChannelEnabled {
+	if !setting.AutoTestChannelEnabled || len(setting.ChannelTestSchedules) == 0 {
 		return false
 	}
-	for _, schedule := range setting.EffectiveChannelTestSchedules() {
+	for _, schedule := range setting.ChannelTestSchedules {
 		if schedule.Mode == h.mode {
 			return true
 		}

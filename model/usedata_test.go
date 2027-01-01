@@ -50,7 +50,7 @@ func TestQuotaDataRecordConsumeLogWritesPromptCompletion(t *testing.T) {
 		Group:            "vip",
 		Other:            NewLogOther(),
 	})
-	SaveQuotaDataCache()
+	saveQuotaDataCache(t.Context())
 
 	var row QuotaData
 	require.NoError(t, DB.Where("node_name = ?", "node-a").First(&row).Error)
@@ -89,7 +89,7 @@ func TestQuotaDataTaskBillingLeavesTokenBreakdownZero(t *testing.T) {
 		Group:     "vip",
 		Other:     NewLogOther(),
 	})
-	SaveQuotaDataCache()
+	saveQuotaDataCache(t.Context())
 
 	var row QuotaData
 	require.NoError(t, DB.Where("node_name = ?", "node-task").First(&row).Error)
@@ -134,7 +134,7 @@ func TestQuotaDataRecordsPromptCompletionTokens(t *testing.T) {
 		ChannelID:        1,
 		NodeName:         "node-a",
 	})
-	SaveQuotaDataCache()
+	saveQuotaDataCache(t.Context())
 
 	var merged QuotaData
 	require.NoError(t, DB.Where("node_name = ?", "node-a").First(&merged).Error)
@@ -157,7 +157,7 @@ func TestQuotaDataRecordsPromptCompletionTokens(t *testing.T) {
 		ChannelID:        1,
 		NodeName:         "node-a",
 	})
-	SaveQuotaDataCache()
+	saveQuotaDataCache(t.Context())
 
 	var updated QuotaData
 	require.NoError(t, DB.Where("node_name = ?", "node-a").First(&updated).Error)

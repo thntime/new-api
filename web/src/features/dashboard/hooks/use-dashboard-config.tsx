@@ -16,25 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import {
-  Hash,
-  Coins,
-  Layers,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Coins,
   Download,
-  Upload,
   Gauge,
+  Hash,
+  Layers,
+  Percent,
+  Upload,
   Zap,
-  Flame,
-  TrendingUp,
-  Activity,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { IconBadgeTone } from '@/components/ui/icon-badge'
-import { safeDivide } from '@/features/dashboard/lib'
+import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
+import { safeDivide } from '../lib/stats'
+import type { AnalyticsMetric } from '../types'
 
 interface StatCardConfig {
   key: string
@@ -126,40 +129,41 @@ export function useModelStatCardsConfig(): StatCardConfig[] {
   ]
 }
 
-export function useSummaryCardsConfig(totals: {
-  todayUsageDisplay: string
-  usedDisplay: string
-  requestCountDisplay: string
-  currencyLabel: string
-  currencyEnabled: boolean
-}) {
+export function useUsageMetrics(): Record<
+  AnalyticsMetric,
+  {
+    title: string
+    icon: LucideIcon
+    tone: IconBadgeTone
+  }
+> {
   const { t } = useTranslation()
+  return {
+    quota: { title: t('Total consumed'), icon: Coins, tone: 'success' },
+    requests: { title: t('Requests'), icon: Hash, tone: 'info' },
+    tokens: { title: t('Tokens'), icon: Layers, tone: 'chart-4' },
+    cacheRead: { title: t('Cache Read'), icon: Download, tone: 'chart-3' },
+    cacheWrite: { title: t('Cache Write'), icon: Upload, tone: 'chart-5' },
+    cacheRate: { title: t('Cache rate'), icon: Percent, tone: 'info' },
+  }
+}
 
-  return [
-    {
-      key: 'todayUsage',
-      title: t('Last 24h usage'),
-      value: totals.todayUsageDisplay,
-      description: totals.currencyEnabled
-        ? `${t('Consumed in the last 24 hours')} (${totals.currencyLabel})`
-        : t('Consumed in the last 24 hours'),
-      icon: Flame,
-    },
-    {
-      key: 'usage',
-      title: t('Historical Usage'),
-      value: totals.usedDisplay,
-      description: totals.currencyEnabled
-        ? `${t('Total consumed')} (${totals.currencyLabel})`
-        : t('Total consumed quota'),
-      icon: TrendingUp,
-    },
-    {
-      key: 'requests',
-      title: t('Request Count'),
-      value: totals.requestCountDisplay,
-      description: t('Total requests made'),
-      icon: Activity,
-    },
-  ]
+const PERFORMANCE_WINDOW_HOURS = 24
+const TOP_MODEL_LIMIT = 6
+
+export function useDashboardPerformance() {
+  const query = useQuery({
+    queryKey: ['dashboard-perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
+    queryFn: async () =>
+      requireServerSuccess(
+        await getDashboardPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
+      ),
+    staleTime: 60_000,
+    retry: false,
+  })
+  return {
+    query,
+    summary: query.data?.data.summary,
+    topModels: query.data?.data.models?.slice(0, TOP_MODEL_LIMIT) ?? [],
+  }
 }

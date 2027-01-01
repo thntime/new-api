@@ -44,6 +44,21 @@ const OPENCODE_GO_TEMPLATE_CONFIG = stringifyAdvancedCustomConfig(
   getAdvancedCustomTemplateConfig('opencode_go')
 )
 
+// Vitest's jsdom VM runs structuredClone in the host realm, so cloned
+// arrays/objects have foreign prototypes. Rebuild plain data in the test realm
+// before strict comparisons so they still assert exact field equality.
+function toTestRealmData<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return Array.from(value, (item) => toTestRealmData(item)) as T
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, toTestRealmData(item)])
+    ) as T
+  }
+  return value
+}
+
 function opencodeForm(overrides: Record<string, unknown> = {}) {
   return {
     ...CHANNEL_FORM_DEFAULT_VALUES,
@@ -84,7 +99,9 @@ describe('OpenCode Go channel', () => {
     if (!template) throw new Error('Expected opencode_go template option')
     expect(template.label).toBe('OpenCode Go')
 
-    const config = getAdvancedCustomTemplateConfig('opencode_go')
+    const config = toTestRealmData(
+      getAdvancedCustomTemplateConfig('opencode_go')
+    )
     const routes = config.advanced_routes ?? []
     expect(routes.length).toBe(7)
     expect(

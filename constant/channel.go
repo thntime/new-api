@@ -61,6 +61,7 @@ const (
 	ChannelTypeTaskPlugin     = 61
 	ChannelTypeVLLM           = 62
 	ChannelTypeSGLang         = 63
+	ChannelTypeOpenCode       = 64
 	ChannelTypeCodeBuddy      = 93
 	ChannelTypeCline          = 94
 	ChannelTypeRadeonCloud    = 95
@@ -139,7 +140,7 @@ var ChannelBaseURLs = []string{
 	"",                                          //61
 	"",                                          //62
 	"",                                          //63
-	"",                                          //64
+	"https://opencode.ai/inference/openai",      //64
 	"",                                          //65
 	"",                                          //66
 	"",                                          //67
@@ -252,6 +253,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeOpenCodeGo:     "OpenCode Go",
 	ChannelTypeVLLM:           "vLLM",
 	ChannelTypeSGLang:         "SGLang",
+	ChannelTypeOpenCode:       "OpenCode",
 }
 
 func GetChannelTypeName(channelType int) string {
